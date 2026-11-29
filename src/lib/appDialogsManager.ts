@@ -144,6 +144,11 @@ import {getManagersSession, isSessionLeaving} from '@lib/accounts/getCurrentAcco
 // below this many dialogs the sidebar looks empty, so contacts are offered under the chat list
 const MIN_DIALOGS_WITHOUT_CONTACTS = 10;
 
+// see AppDialogsManager.resyncDialogs
+const DIALOGS_RESYNC_AFTER = 10 * 60e3;
+const DIALOGS_RESYNC_LAUNCH_DELAY = 20e3;
+const DIALOGS_RESYNC_KEY = 'dialogs_resynced_at_'; // + account number
+
 // const testScroll = false;
 // let testTopSlice = 1;
 
@@ -931,15 +936,43 @@ export class AppDialogsManager {
     return this.onTabChange();
   }
 
+  // The forced walk (see fillConversations) re-fetches the whole dialog list —
+  // ~40 round-trips and every top message, user and chat for a busy support
+  // account. Run at launch it landed on top of the boot itself and pushed an
+  // iOS page to ~800 MB, where the system kills it (a white screen). So it
+  // waits until the app has settled, and a launch that follows a recent walk
+  // (an iOS PWA is relaunched on nearly every switch back) skips it.
+  private resyncDialogs(managers = bindManagersToSession(this.managers)) {
+    const session = getManagersSession(managers);
+    if(isSessionLeaving(session)) {
+      return;
+    }
+
+    const key = DIALOGS_RESYNC_KEY + session.accountNumber;
+    let last = 0;
+    try {
+      last = +localStorage.getItem(key) || 0;
+    } catch(err) {}
+
+    if(Date.now() - last < DIALOGS_RESYNC_AFTER) {
+      return;
+    }
+
+    managers.appMessagesManager.fillConversations(GLOBAL_FOLDER_ID, true).then(() => {
+      try {
+        localStorage.setItem(key, '' + Date.now());
+      } catch(err) {}
+    });
+  }
+
   // A long-lived tab only gets live updates after the launch-time walk; if it
   // was hidden or offline for a while, re-walk once it's back so client-side
-  // folders don't drift from other sessions (see fillConversations).
+  // folders don't drift from other sessions.
   private initDialogsResyncListeners() {
-    const RESYNC_AFTER = 10 * 60e3;
     let hiddenAt = 0, offlineAt = 0;
     const resync = (since: number) => {
-      if(since && Date.now() - since >= RESYNC_AFTER) {
-        this.managers.appMessagesManager.fillConversations(GLOBAL_FOLDER_ID, true);
+      if(since && Date.now() - since >= DIALOGS_RESYNC_AFTER) {
+        this.resyncDialogs();
       }
     };
 
@@ -1215,10 +1248,12 @@ export class AppDialogsManager {
     managers.appNotificationsManager.getNotifyPeerTypeSettings();
 
     // await (await m(loadDialogsPromise)).renderPromise.catch(noop);
-    // forced: re-walk the whole list on every launch so client-side folders
-    // (Unread etc.) and their badges are computed from fresh server state,
-    // not from whatever snapshot this session's IndexedDB cache last saw
-    managers.appMessagesManager.fillConversations(GLOBAL_FOLDER_ID, true);
+    // completes a cache that has never been fully walked (first launch), as
+    // upstream does; refreshing a complete but stale cache waits until the app
+    // has settled, so client-side folders (Unread etc.) still converge on
+    // fresh server state
+    managers.appMessagesManager.fillConversations(GLOBAL_FOLDER_ID);
+    pause(DIALOGS_RESYNC_LAUNCH_DELAY).then(() => this.resyncDialogs(managers));
 
     if(!this.suggestionContainer) {
       this.suggestionContainer = document.createElement('div');

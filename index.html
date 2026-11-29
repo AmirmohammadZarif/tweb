@@ -114,6 +114,133 @@
       </div>
     </div>
     <div id="stories-viewer"></div>
+    <script>
+      // Boot guard: a classic inline script, so it runs even when the app bundle
+      // never does. The entry module statically imports ~370 chunks; if any one
+      // of them fails to arrive, the entry never executes, and neither does
+      // bootWatchdog inside it — the page stays blank forever. This catches that
+      // window (until bootWatchdog takes over via bootGuard.started()):
+      //   a failed chunk  → reload once (what did arrive is now in the HTTP cache)
+      //   a second failure, or no start after STALL_MS → the recovery screen.
+      // bootWatchdog reuses showError / clearCaches from here for later stalls.
+      (function() {
+        var RELOADED_KEY = 'boot_guard_reloaded';
+        var STALL_MS = 90000;
+        var CLEAR_HARD_TIMEOUT = 5000;
+        var started = false;
+        var failed = false;
+
+        function session(fn) {
+          try {
+            return fn(window.sessionStorage);
+          } catch(e) {}
+        }
+
+        function isOwnBootAsset(el) {
+          var url = el.tagName === 'SCRIPT' ? el.src : el.tagName === 'LINK' && /(^|\s)(modulepreload|stylesheet)(\s|$)/.test(el.rel) && el.href;
+          return !!url && url.indexOf(location.origin + '/') === 0;
+        }
+
+        function onAssetError(e) {
+          var el = e.target;
+          if(started || failed || !el || !el.tagName || !isOwnBootAsset(el)) return;
+          failed = true;
+          console.error('[bootGuard] boot asset failed to load:', el.src || el.href);
+          if(session(function(s) { return s.getItem(RELOADED_KEY); })) {
+            showError('asset failed twice: ' + (el.src || el.href));
+            return;
+          }
+          session(function(s) { s.setItem(RELOADED_KEY, '1'); });
+          location.reload();
+        }
+
+        // Cache Storage names to drop, or every cache when omitted; always
+        // unregisters the service workers too.
+        function clearCaches(names) {
+          var jobs = [];
+          try {
+            if('caches' in window) {
+              jobs.push(names ?
+                Promise.all(names.map(function(name) { return caches.delete(name); })) :
+                caches.keys().then(function(keys) { return Promise.all(keys.map(function(key) { return caches.delete(key); })); }));
+            }
+            if('serviceWorker' in navigator) {
+              jobs.push(navigator.serviceWorker.getRegistrations().then(function(registrations) {
+                return Promise.all(registrations.map(function(r) { return r.unregister(); }));
+              }));
+            }
+          } catch(e) {}
+
+          var settled = Promise.all(jobs.map(function(job) { return job.catch(function() {}); }));
+          return Promise.race([settled, new Promise(function(resolve) { setTimeout(resolve, CLEAR_HARD_TIMEOUT); })]);
+        }
+
+        function reload() {
+          session(function(s) { s.removeItem(RELOADED_KEY); });
+          location.reload();
+        }
+
+        function showError(reason) {
+          console.error('[bootGuard] showing recovery screen. reason:', reason);
+          if(document.getElementById('boot-error-screen')) return;
+
+          var root = document.createElement('div');
+          root.id = 'boot-error-screen';
+          root.setAttribute('role', 'alert');
+          root.setAttribute('style', 'position:fixed;inset:0;z-index:2147483647;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:24px;box-sizing:border-box;text-align:center;background:#ffffff;color:#1f1f1f;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif');
+
+          var title = document.createElement('div');
+          title.setAttribute('style', 'font-size:18px;font-weight:600;');
+          title.textContent = 'Telegram failed to load';
+
+          var subtitle = document.createElement('div');
+          subtitle.setAttribute('style', 'font-size:14px;opacity:.7;max-width:340px;line-height:1.4;');
+          subtitle.textContent = 'Something got stuck while starting up. Try reloading, or reset the cached app data.';
+
+          var buttonStyle = 'appearance:none;border:none;cursor:pointer;font-size:15px;font-weight:500;border-radius:10px;padding:10px 20px;min-width:200px;';
+
+          var reloadButton = document.createElement('button');
+          reloadButton.type = 'button';
+          reloadButton.setAttribute('style', buttonStyle + 'background:#3390ec;color:#ffffff;');
+          reloadButton.textContent = 'Reload';
+          reloadButton.onclick = reload;
+
+          var resetButton = document.createElement('button');
+          resetButton.type = 'button';
+          resetButton.setAttribute('style', buttonStyle + 'background:rgba(0,0,0,.06);color:#1f1f1f;');
+          resetButton.textContent = 'Reset app data & reload';
+          resetButton.onclick = function() {
+            resetButton.disabled = true;
+            resetButton.textContent = 'Resetting…';
+            clearCaches().then(reload);
+          };
+
+          root.append(title, subtitle, reloadButton, resetButton);
+          (document.body || document.documentElement).append(root);
+        }
+
+        window.addEventListener('error', onAssetError, true);
+        var stallTimeout = setTimeout(function() {
+          if(!started) showError('the app did not start within ' + STALL_MS / 1000 + 's');
+        }, STALL_MS);
+
+        window.bootGuard = {
+          // the entry module is running: everything it imports statically arrived
+          started: function() {
+            started = true;
+            clearTimeout(stallTimeout);
+            window.removeEventListener('error', onAssetError, true);
+            var screen = document.getElementById('boot-error-screen');
+            if(screen) screen.remove();
+          },
+          succeeded: function() {
+            session(function(s) { s.removeItem(RELOADED_KEY); });
+          },
+          showError: showError,
+          clearCaches: clearCaches
+        };
+      })();
+    </script>
     <script src="src/index.ts" type="module"></script>
   </body>
 </html>

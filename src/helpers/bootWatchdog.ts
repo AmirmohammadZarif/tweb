@@ -33,6 +33,20 @@
  * already cached, which cannot fix a boot hang and makes the retry heavier.
  */
 
+// The recovery screen and cache clearing live in the inline boot guard in
+// index.html, which has to work before any bundle loads; this module drives
+// it once the entry is running.
+declare global {
+  interface Window {
+    bootGuard?: {
+      started(): void,
+      succeeded(): void,
+      showError(reason: string): void,
+      clearCaches(names?: string[]): Promise<unknown>
+    };
+  }
+}
+
 const DEFAULT_TIMEOUT = 60000;
 
 // Mirrors CACHE_ASSETS_NAME in @lib/serviceWorker/cache — inlined rather than
@@ -40,7 +54,6 @@ const DEFAULT_TIMEOUT = 60000;
 const ASSETS_CACHE_NAME = 'cachedAssets';
 const ATTEMPTS_KEY = 'boot_recovery_attempts';
 const MAX_AUTO_RECOVERIES = 2;
-const RECOVERY_HARD_TIMEOUT = 5000;
 
 let timeout: ReturnType<typeof setTimeout>;
 let timeoutMs = DEFAULT_TIMEOUT;
@@ -62,6 +75,8 @@ function setAttempts(n: number) {
 }
 
 export function startBootWatchdog(ms = DEFAULT_TIMEOUT) {
+  // the entry module is running, so the inline guard in index.html hands over
+  window.bootGuard?.started();
   timeoutMs = ms;
   finished = false;
   arm();
@@ -87,6 +102,7 @@ export function bootSucceeded() {
   finished = true;
   clearTimeout(timeout);
   setAttempts(0);
+  window.bootGuard?.succeeded();
 }
 
 export function onBootStall(reason: string) {
@@ -96,62 +112,15 @@ export function onBootStall(reason: string) {
   recover(reason);
 }
 
-function withHardTimeout<T>(promise: Promise<T>, ms: number) {
-  return Promise.race([
-    promise,
-    new Promise<void>((resolve) => setTimeout(resolve, ms))
-  ]);
-}
-
-function unregisterServiceWorkers(jobs: Promise<any>[]) {
-  try {
-    if('serviceWorker' in navigator) {
-      jobs.push(
-        navigator.serviceWorker.getRegistrations()
-        .then((registrations) => Promise.all(registrations.map((r) => r.unregister())))
-      );
-    }
-  } catch(err) {}
-}
-
 /**
  * Automatic recovery: everything that can plausibly hold a stale *app bundle*,
  * and nothing else. The user's downloaded media stays put.
  */
-async function clearAssetCacheAndServiceWorkers() {
-  const jobs: Promise<any>[] = [];
-
-  try {
-    if('caches' in window) {
-      jobs.push(caches.delete(ASSETS_CACHE_NAME));
-    }
-  } catch(err) {}
-
-  unregisterServiceWorkers(jobs);
-
-  await withHardTimeout(Promise.allSettled(jobs), RECOVERY_HARD_TIMEOUT);
-}
-
-/**
- * Manual "Reset app data" only — the user explicitly asked for the big hammer,
- * so this does drop every cache including downloaded media.
- */
-async function clearAllCachesAndServiceWorkers() {
-  const jobs: Promise<any>[] = [];
-
-  try {
-    if('caches' in window) {
-      jobs.push(caches.keys().then((keys) => Promise.all(keys.map((key) => caches.delete(key)))));
-    }
-  } catch(err) {}
-
-  unregisterServiceWorkers(jobs);
-
-  await withHardTimeout(Promise.allSettled(jobs), RECOVERY_HARD_TIMEOUT);
+function clearAssetCacheAndServiceWorkers() {
+  return window.bootGuard?.clearCaches([ASSETS_CACHE_NAME]);
 }
 
 function reload() {
-  // bypass the HTTP cache so a stale index.html is not re-served
   location.reload();
 }
 
@@ -170,7 +139,7 @@ async function recover(reason: string) {
 
   const attempts = getAttempts();
   if(attempts >= MAX_AUTO_RECOVERIES) {
-    showBootErrorScreen(reason);
+    window.bootGuard?.showError(reason);
     return;
   }
 
@@ -185,63 +154,5 @@ async function recover(reason: string) {
     }
   } catch(err) {
     reload();
-  }
-}
-
-function showBootErrorScreen(reason: string) {
-  console.error('[bootWatchdog] auto-recovery exhausted, showing manual recovery UI. reason:', reason);
-
-  try {
-    const existing = document.getElementById('boot-error-screen');
-    if(existing) return;
-
-    const root = document.createElement('div');
-    root.id = 'boot-error-screen';
-    root.setAttribute('style', [
-      'position:fixed', 'inset:0', 'z-index:2147483647',
-      'display:flex', 'flex-direction:column',
-      'align-items:center', 'justify-content:center',
-      'gap:16px', 'padding:24px', 'box-sizing:border-box',
-      'text-align:center', 'background:#ffffff', 'color:#1f1f1f',
-      'font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif'
-    ].join(';'));
-
-    const title = document.createElement('div');
-    title.setAttribute('style', 'font-size:18px;font-weight:600;');
-    title.textContent = 'Telegram failed to load';
-
-    const subtitle = document.createElement('div');
-    subtitle.setAttribute('style', 'font-size:14px;opacity:.7;max-width:340px;line-height:1.4;');
-    subtitle.textContent = 'Something got stuck while starting up. Try reloading, or reset the cached app data.';
-
-    const buttonStyle = [
-      'appearance:none', 'border:none', 'cursor:pointer',
-      'font-size:15px', 'font-weight:500', 'border-radius:10px',
-      'padding:10px 20px', 'min-width:200px'
-    ].join(';');
-
-    const reloadButton = document.createElement('button');
-    reloadButton.setAttribute('style', buttonStyle + ';background:#3390ec;color:#ffffff;');
-    reloadButton.textContent = 'Reload';
-    reloadButton.onclick = () => {
-      setAttempts(0);
-      reload();
-    };
-
-    const resetButton = document.createElement('button');
-    resetButton.setAttribute('style', buttonStyle + ';background:rgba(0,0,0,.06);color:#1f1f1f;');
-    resetButton.textContent = 'Reset app data & reload';
-    resetButton.onclick = async() => {
-      resetButton.disabled = true;
-      resetButton.textContent = 'Resetting…';
-      await clearAllCachesAndServiceWorkers();
-      setAttempts(0);
-      reload();
-    };
-
-    root.append(title, subtitle, reloadButton, resetButton);
-    (document.body || document.documentElement).append(root);
-  } catch(err) {
-    console.error('[bootWatchdog] failed to render error screen', err);
   }
 }
