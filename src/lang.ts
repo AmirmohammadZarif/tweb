@@ -564,6 +564,7 @@ const lang = {
   'Crm.ChannelReview.Failed': 'Could not add the review request link. Please try again.',
   'Crm.SecretRequest.MenuButton': 'Request secure info',
   'Crm.Call.Button': 'Call customer',
+  'Crm.Call.Topbar': 'Call',
   'Crm.Call.Title': 'Call customer',
   'Crm.Call.FromMessage': 'Call this number',
   'Crm.Call.CustomerNumber': 'Customer\u2019s number',

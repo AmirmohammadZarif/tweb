@@ -4,6 +4,7 @@ import type Chat from '@components/chat/chat';
 import {LEFT_COLUMN_ACTIVE_CLASSNAME} from '@lib/appColumns';
 import mediaSizes, {ScreenSize} from '@helpers/mediaSizes';
 import rootScope, {BroadcastEvents} from '@lib/rootScope';
+import Button from '@components/button';
 import ButtonIcon from '@components/buttonIcon';
 import ButtonMenuToggle from '@components/buttonMenuToggle';
 import createChatPinnedMessage, {ChatPinnedMessageController} from '@components/chat/pinnedMessage';
@@ -97,7 +98,6 @@ export default class ChatTopbar {
   private crmTicketBadge: HTMLSpanElement;
   private subtitle: HTMLDivElement;
   private chatUtils: HTMLDivElement;
-  private btnCall: HTMLButtonElement;
   // CRM browser phone: calls the customer over the PBX as the agent's own
   // extension. Not Telegram's call button, which stays super-admin-only.
   private btnCrmCall: HTMLButtonElement;
@@ -230,7 +230,6 @@ export default class ChatTopbar {
       // this.pinnedMessage ? this.pinnedMessage.pinnedMessageContainer.divAndCaption.container : null,
       // btnJoin / btnMute / btnDirectMessages moved into the chat-input control plate (see input.ts).
       this.btnCrmCall,
-      this.btnCall,
       this.btnGroupCall,
       this.btnGroupCallMenu,
       this.btnSearch,
@@ -239,7 +238,6 @@ export default class ChatTopbar {
     ].filter(Boolean));
 
     this.pushButtonToVerify(this.btnCrmCall, this.verifyCrmCallButton);
-    this.pushButtonToVerify(this.btnCall, this.verifyCallButton.bind(this, 'voice'));
     this.pushButtonToVerify(this.btnGroupCall, this.verifyVideoChatButton.bind(this, 'nonadmin'));
     this.pushButtonToVerify(this.btnGroupCallMenu, this.verifyRtmpButton.bind(this));
 
@@ -1093,8 +1091,14 @@ export default class ChatTopbar {
     // produced a throwaway plate (rendered, listened, then destroyed on the
     // first peer change) whose `isStatic` was decided before the chat had a type.
 
-    this.btnCall = ButtonIcon('phone', {ariaLabel: 'Call'});
-    this.btnCrmCall = ButtonIcon('phone_filled', {ariaLabel: 'Crm.Call.Button'});
+    // The CRM call (through the office PBX) is the one agents should reach
+    // for, so it is a labelled pill. Telegram's own voice call has no header
+    // button; super admins still find it in the ⋮ menu.
+    this.btnCrmCall = Button('btn-icon chat-crm-call force-show-on-mobile', {
+      icon: 'phone_filled',
+      text: 'Crm.Call.Topbar',
+      ariaLabel: 'Crm.Call.Button'
+    });
     this.attachClickEvent(this.btnCrmCall, () => showCrmCallPopup({peerId: this.peerId}));
     this.btnGroupCall = ButtonIcon('videochat', {ariaLabel: 'PeerInfo.Action.VoiceChat'});
     this.btnGroupCallMenu = ButtonMenuToggle({
@@ -1115,7 +1119,6 @@ export default class ChatTopbar {
       }],
       icon: 'videochat'
     });
-    this.attachClickEvent(this.btnCall, this.onCallClick.bind(this, 'voice'));
     this.attachClickEvent(this.btnGroupCall, this.onJoinGroupCallClick);
 
     this.listenerSetter.add(rootScope)('welcome_message_new', (message) => {
