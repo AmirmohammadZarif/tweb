@@ -550,6 +550,7 @@
 "Crm.ChannelReview.Failed" = "Could not add the review request link. Please try again.";
 "Crm.SecretRequest.MenuButton" = "Request secure info";
 "Crm.Call.Button" = "Call customer";
+"Crm.Call.Topbar" = "Call";
 "Crm.Call.Title" = "Call customer";
 "Crm.Call.FromMessage" = "Call this number";
 "Crm.Call.CustomerNumber" = "Customer’s number";
@@ -562,7 +563,8 @@
 "Crm.Call.Call" = "Call";
 "Crm.Call.Saved" = "Saved as the customer’s phone number";
 "Crm.Call.SelectionHint" = "Tip: select a number in a message, right-click it and choose “Call this number”.";
-"Crm.Call.OtherInText" = "Other numbers in the selected text:";
+"Crm.Call.Found.Message" = "Numbers in the message:";
+"Crm.Call.Found.Telegram" = "Number on their Telegram account:";
 "Crm.Call.OtherNumber" = "Dial another number";
 "Crm.Call.OtherNumberHint" = "Any number or internal extension. It is not saved to the customer.";
 "Crm.Call.Answer" = "Answer";

@@ -204,6 +204,45 @@ body.is-pinned-audio-shown, body.is-calling.forwards {
 		}
 	}
 
+	// The CRM's PBX call: a green labelled pill, so it never reads as
+	// Telegram's own call. On phones only the round green icon is left.
+	.chat-crm-call {
+		--crm-call-color: var(--green-color, #31b545);
+		width: auto;
+		height: 2.25rem;
+		display: inline-flex;
+		align-items: center;
+		gap: .375rem;
+		padding: 0 .875rem 0 .625rem;
+		margin-inline-end: .375rem;
+		border-radius: 1.125rem !important;
+		background-color: var(--crm-call-color);
+		color: #fff;
+		font-size: .9375rem;
+		font-weight: var(--font-weight-bold);
+		white-space: nowrap;
+
+		.button-icon {
+			font-size: 1.25rem;
+		}
+
+		@include hover() {
+			background-color: var(--crm-call-color);
+			filter: brightness(1.08);
+		}
+
+		@include respond-to(handhelds) {
+			width: 2.25rem;
+			padding: 0;
+			justify-content: center;
+			border-radius: 50% !important;
+
+			> :not(.button-icon):not(.c-ripple) {
+				display: none;
+			}
+		}
+	}
+
 	.chat-join {
 		width: auto;
 		height: 2.25rem;
