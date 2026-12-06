@@ -100,6 +100,8 @@ import {shouldShufflePollOptions, shufflePollOptions} from './bubbleParts/pollMe
 import {truncateTextWithEntities} from '@lib/richTextProcessor/truncateTextWithEntities';
 import {pollOptionToLink} from './bubbleParts/pollMessageContent/pollToOptionLink';
 import createCrmTaskFromText from '@lib/crm/createTask';
+import {extractPhoneNumbers, PhoneCandidate} from '@lib/crm/phoneNumbers';
+import showCrmCallPopup from '@components/popups/crmCall';
 import {getPollVoteRestrictionPeerId} from '@appManagers/utils/polls/pollVoteRestriction';
 import {getPollVoteRestrictionText} from './bubbleParts/pollMessageContent/pollVoteRestriction';
 import {canViewPollStatistics as canViewPollStatisticsForMessage} from './bubbleParts/pollMessageContent/pollStatistics';
@@ -1217,6 +1219,20 @@ export default class ChatContextMenu {
         !!(this.message as Message.message).message &&
         this.managers.appCrmManager.isConnected()
     }, {
+      // Call a number found in the message: the selected text when there is
+      // one, else the whole message (and a shared contact card). The popup
+      // offers to save it as the customer's contact number when the CRM has none.
+      icon: 'phone',
+      text: 'Crm.Call.FromMessage',
+      onClick: () => showCrmCallPopup({peerId: this.message.peerId, candidates: this.phoneCandidates}),
+      verify: async() => {
+        this.phoneCandidates = this.findPhoneCandidates();
+        return !!this.phoneCandidates.length &&
+          !useIsCrmReadOnly()() &&
+          this.message.peerId.isUser() &&
+          await this.managers.appCrmManager.isPbxAvailable();
+      }
+    }, {
       icon: 'copy',
       text: 'Text.CopyLabel_PhoneNumber',
       onClick: () => copyPhoneNumber(this.getContactPhone()),
@@ -1642,6 +1658,21 @@ export default class ChatContextMenu {
 
   private getMessageDocument() {
     return ((this.message as Message.message)?.media as MessageMedia.messageMediaDocument)?.document as MyDocument;
+  }
+
+  /** Numbers in the selection, or the whole message, for the CRM call item. */
+  private phoneCandidates: PhoneCandidate[] = [];
+
+  private findPhoneCandidates(): PhoneCandidate[] {
+    const selection = getAppWindow().getSelection()?.toString()?.trim();
+    const fromSelection = selection ? extractPhoneNumbers(selection) : [];
+    if(fromSelection.length) return fromSelection;
+
+    const text = (this.message as Message.message)?.message || '';
+    const contact = this.getContactPhone();
+    // Contact cards carry international numbers without the "+", unless typed locally (0…).
+    const contactNumber = contact ? (/^[+0]/.test(contact) ? contact : '+' + contact) : '';
+    return extractPhoneNumbers([text, contactNumber].join('\n'));
   }
 
   private getContactPhone() {

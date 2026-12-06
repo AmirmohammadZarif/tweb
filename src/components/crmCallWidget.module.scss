@@ -1,0 +1,158 @@
+// The browser phone's floating card: who is on the line, the timer, and the
+// call controls. Bottom corner on the reading side's end, above the composer.
+.widget {
+  position: fixed;
+  bottom: 5.5rem;
+  inset-inline-end: 1rem;
+  z-index: 4;
+  width: 17.5rem;
+  max-width: calc(100vw - 2rem);
+  padding: .75rem .875rem;
+  border-radius: 1rem;
+  background-color: var(--surface-color);
+  color: var(--primary-text-color);
+  box-shadow: 0 .5rem 1.5rem rgba(0, 0, 0, .25);
+}
+
+.head {
+  display: flex;
+  align-items: center;
+  gap: .625rem;
+}
+
+.dot {
+  flex: none;
+  width: .625rem;
+  height: .625rem;
+  border-radius: 50%;
+  background-color: var(--secondary-text-color);
+
+  &.ringing {
+    background-color: #f59e0b;
+    animation: crmCallPulse 1s ease-in-out infinite;
+  }
+
+  &.live {
+    background-color: var(--green-color, #22c55e);
+  }
+
+  &.error {
+    background-color: var(--danger-color);
+  }
+}
+
+@keyframes crmCallPulse {
+  50% {
+    opacity: .3;
+  }
+}
+
+.title {
+  flex: 1;
+  min-width: 0;
+}
+
+.name {
+  font-weight: var(--font-weight-bold);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sub {
+  font-size: .8125rem;
+  color: var(--secondary-text-color);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.number {
+  direction: ltr;
+  unicode-bidi: isolate;
+}
+
+.clock {
+  font-variant-numeric: tabular-nums;
+  font-size: .8125rem;
+  color: var(--secondary-text-color);
+}
+
+.close {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--secondary-text-color);
+  font-size: 1.25rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.error {
+  margin-top: .5rem;
+  font-size: .8125rem;
+  color: var(--danger-color);
+}
+
+.actions {
+  display: flex;
+  gap: .5rem;
+  margin-top: .75rem;
+}
+
+.btn {
+  flex: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: .25rem;
+  padding: .5rem .625rem;
+  border: 0;
+  border-radius: .75rem;
+  background-color: var(--background-color);
+  color: var(--primary-text-color);
+  font: inherit;
+  font-size: .875rem;
+  font-weight: var(--font-weight-bold);
+  cursor: pointer;
+
+  &:hover {
+    filter: brightness(1.06);
+  }
+
+  &.icon {
+    flex: 0 0 auto;
+  }
+
+  &.active {
+    color: var(--primary-color);
+  }
+
+  &.answer {
+    background-color: #16a34a;
+    color: #fff;
+  }
+
+  &.hangup {
+    background-color: #dc2626;
+    color: #fff;
+  }
+}
+
+.keys {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: .25rem;
+  margin-top: .5rem;
+  direction: ltr;
+
+  button {
+    padding: .375rem 0;
+    border: 0;
+    border-radius: .5rem;
+    background-color: var(--background-color);
+    color: var(--primary-text-color);
+    font: inherit;
+    cursor: pointer;
+  }
+}

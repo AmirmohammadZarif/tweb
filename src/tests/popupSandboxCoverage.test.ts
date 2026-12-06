@@ -35,6 +35,7 @@ const REACHED_INDIRECTLY: {[file: string]: string} = {
  * no mock of. Listed here so the gap stays visible instead of hiding in the list above.
  */
 const FORK_WITHOUT_STORY = new Set([
+  'crmCall.tsx',
   'crmContracts.tsx',
   'crmCreateTask.tsx',
   'crmLogin.tsx',
