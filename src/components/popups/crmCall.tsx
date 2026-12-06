@@ -1,7 +1,7 @@
 import {createResource, createSignal, For, Show} from 'solid-js';
 import PopupElement, {createPopup, usePopupContext} from '@components/popups/indexTsx';
 import {I18nTsx} from '@helpers/solid/i18n';
-import {i18n} from '@lib/langPack';
+import {i18n, LangPackKey} from '@lib/langPack';
 import rootScope from '@lib/rootScope';
 import {toastNew} from '@components/toast';
 import classNames from '@helpers/string/classNames';
@@ -28,18 +28,49 @@ type Props = {
   candidates?: PhoneCandidate[]
 };
 
-async function loadSuggestions(peerId: PeerId, candidates: PhoneCandidate[]) {
-  const list = [...candidates];
+type Suggestion = PhoneCandidate & {source: 'message' | 'telegram'};
+
+const SOURCE_LABEL: Record<Suggestion['source'], LangPackKey> = {
+  message: 'Crm.Call.Found.Message',
+  telegram: 'Crm.Call.Found.Telegram'
+};
+
+async function loadSuggestions(peerId: PeerId, candidates: PhoneCandidate[]): Promise<Suggestion[]> {
+  const list: Suggestion[] = candidates.map((c) => ({...c, source: 'message'}));
   // The Telegram account's own number, when the customer shares it. Phone
   // numbers are a super-admin extra in this client, so only they see it.
   if(useIsCrmSuperAdmin()()) {
     const user = await rootScope.managers.appUsersManager.getUser(peerId.toUserId());
     const fromTelegram = user?.phone && extractPhoneNumbers('+' + user.phone)[0];
     if(fromTelegram && !list.some((c) => c.dialable === fromTelegram.dialable)) {
-      list.push(fromTelegram);
+      list.push({...fromTelegram, source: 'telegram'});
     }
   }
   return list;
+}
+
+/** Number chips, grouped under where each number was found. */
+function SuggestionGroups(props: {list: Suggestion[], selected?: string, onPick: (candidate: Suggestion) => void}) {
+  const sources = () => (Object.keys(SOURCE_LABEL) as Suggestion['source'][])
+  .filter((source) => props.list.some((c) => c.source === source));
+  return (
+    <For each={sources()}>{(source) => (
+      <>
+        <p class={styles.hint}>{i18n(SOURCE_LABEL[source])}</p>
+        <div class={styles.chips}>
+          <For each={props.list.filter((c) => c.source === source)}>{(candidate) => (
+            <button
+              type="button"
+              class={classNames(styles.chip, props.selected === candidate.dialable && styles.selected)}
+              onClick={() => props.onPick(candidate)}
+            >
+              {candidate.raw}
+            </button>
+          )}</For>
+        </div>
+      </>
+    )}</For>
+  );
 }
 
 function CallBody(props: Props & {phone: CrmCustomerPhone | undefined, loading: boolean, chatId: string, refetch: () => void}) {
@@ -91,19 +122,11 @@ function CallBody(props: Props & {phone: CrmCustomerPhone | undefined, loading: 
                 <p class={styles.notice}>
                   {i18n(props.phone ? (props.phone.has_customer ? 'Crm.Call.NoNumber' : 'Crm.Call.NoCustomer') : 'Crm.Call.CheckFailed')}
                 </p>
-                <Show when={suggestions()?.length}>
-                  <div class={styles.chips}>
-                    <For each={suggestions()}>{(candidate) => (
-                      <button
-                        type="button"
-                        class={classNames(styles.chip, contactDialable() === candidate.dialable && styles.selected)}
-                        onClick={() => setTyped(candidate.raw)}
-                      >
-                        {candidate.raw}
-                      </button>
-                    )}</For>
-                  </div>
-                </Show>
+                <SuggestionGroups
+                  list={suggestions() || []}
+                  selected={contactDialable()}
+                  onPick={(candidate) => setTyped(candidate.raw)}
+                />
                 <input
                   class={styles.input}
                   type="tel"
@@ -153,16 +176,10 @@ function CallBody(props: Props & {phone: CrmCustomerPhone | undefined, loading: 
                 {i18n('Crm.Call.Call')}
               </button>
             </div>
-            <Show when={suggestions()?.some((c) => c.dialable !== props.phone.dialable)}>
-              <p class={styles.hint}>{i18n('Crm.Call.OtherInText')}</p>
-              <div class={styles.chips}>
-                <For each={suggestions().filter((c) => c.dialable !== props.phone.dialable)}>{(candidate) => (
-                  <button type="button" class={styles.chip} onClick={() => call(candidate.dialable)}>
-                    {candidate.raw}
-                  </button>
-                )}</For>
-              </div>
-            </Show>
+            <SuggestionGroups
+              list={(suggestions() || []).filter((c) => c.dialable !== props.phone.dialable)}
+              onPick={(candidate) => call(candidate.dialable)}
+            />
           </Show>
         </Show>
       </div>
