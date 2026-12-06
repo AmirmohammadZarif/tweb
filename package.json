@@ -141,7 +141,9 @@
   "packageManager": "pnpm@11.16.0",
   "dependencies": {
     "@sentry/browser": "^10.69.0",
+    "@ton/wallet-engine": "https://github.com/i582/wallet-engine/releases/download/v0.0.7/ton-wallet-engine-0.0.7.tgz",
+    "janus-gateway": "^1.4.5",
     "pusher-js": "^8.5.0",
-    "@ton/wallet-engine": "https://github.com/i582/wallet-engine/releases/download/v0.0.7/ton-wallet-engine-0.0.7.tgz"
+    "webrtc-adapter": "^9.0.6"
   }
 }

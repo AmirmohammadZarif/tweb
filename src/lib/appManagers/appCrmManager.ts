@@ -3,6 +3,9 @@ import {getDatabaseState} from '@config/databases/state';
 import ctx from '@environment/ctx';
 import AppStorage from '@lib/storage';
 import {
+  CrmAssignPhoneError,
+  CrmCustomerPhone,
+  CrmPbxSessionResult,
   CRM_API_PREFIX,
   CRM_CONFIG_STORAGE_KEY,
   CRM_ENDPOINTS,
@@ -1404,6 +1407,84 @@ export default class AppCrmManager extends AppManager {
     }
 
     return response.arrayBuffer();
+  }
+
+  // ── Browser phone (PBX) ────────────────────────────────────────────────────
+
+  private pbxAvailability: {enabled: boolean, at: number};
+
+  /**
+   * Whether this agent has a browser phone at all (gateway on, an extension,
+   * a SIP password, the originate permission). Cached for a few minutes so
+   * the topbar can ask on every chat switch; only the yes/no is kept here,
+   * never the credentials.
+   */
+  public async isPbxAvailable(force = false): Promise<boolean> {
+    if(!(await this.isConnected())) return false;
+    const cached = this.pbxAvailability;
+    if(!force && cached && Date.now() - cached.at < 5 * 60e3) return cached.enabled;
+
+    const result = await this.getPbxSession();
+    this.pbxAvailability = {enabled: !!result?.enabled, at: Date.now()};
+    return this.pbxAvailability.enabled;
+  }
+
+  /** Fresh phone credentials. Undefined on failure; `enabled: false` when the agent has no phone. */
+  public async getPbxSession(): Promise<CrmPbxSessionResult | undefined> {
+    if(!(await this.isConnected())) return undefined;
+    try {
+      const result = await this.request<{data: CrmPbxSessionResult}>('GET', CRM_ENDPOINTS.pbxSession);
+      const data = result?.data;
+      if(data) this.pbxAvailability = {enabled: !!data.enabled, at: Date.now()};
+      return data;
+    } catch(err) {
+      this.log.error('getPbxSession failed', err);
+      return undefined;
+    }
+  }
+
+  /** The chat customer's contact number. Never rejects: undefined means "could not check". */
+  public async getCustomerPhone(chatId: string): Promise<CrmCustomerPhone | undefined> {
+    if(!(await this.isConnected()) || !chatId) return undefined;
+    try {
+      const result = await this.request<{data: CrmCustomerPhone}>('GET', CRM_ENDPOINTS.customerPhone(chatId), {
+        query: {session_telegram_user_id: this.sessionTelegramUserId()}
+      });
+      return result?.data;
+    } catch(err) {
+      this.log.error('getCustomerPhone failed', err);
+      return undefined;
+    }
+  }
+
+  /**
+   * Save a number as the customer's contact number. The CRM only accepts it
+   * when the customer has no dialable number yet; a real one is changed in
+   * the panel, never from here.
+   */
+  public async assignCustomerPhone(
+    chatId: string,
+    mobile: string
+  ): Promise<{phone: CrmCustomerPhone} | {error: CrmAssignPhoneError, message?: string, phone?: CrmCustomerPhone}> {
+    try {
+      const result = await this.request<{data: CrmCustomerPhone}>('POST', CRM_ENDPOINTS.customerPhone(chatId), {
+        body: {mobile, session_telegram_user_id: this.sessionTelegramUserId()}
+      });
+      return {phone: result.data};
+    } catch(err) {
+      const status = (err as any)?.status as number;
+      const message = (err as any)?.serverMessage as string;
+      if(status === 422) return {error: 'invalid', message};
+      if(status === 409) {
+        // 409 is either "already has a number" (with the current one) or "taken".
+        const current = await this.getCustomerPhone(chatId);
+        return current?.has_valid_number ?
+          {error: 'already_set', message, phone: current} :
+          {error: 'taken', message};
+      }
+      this.log.error('assignCustomerPhone failed', err);
+      return {error: 'failed', message};
+    }
   }
 
   public async postClientLogs(payload: CrmClientLogPayload): Promise<CrmClientLogResult | undefined> {

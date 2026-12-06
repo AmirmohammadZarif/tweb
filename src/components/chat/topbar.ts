@@ -74,6 +74,7 @@ import {showCrmNotesPopup} from '@components/popups/crmNotes';
 import {showCrmContractsPopup} from '@components/popups/crmContracts';
 import showCrmProfileFormPopup from '@components/popups/crmProfileForm';
 import showCrmSecretRequestPopup from '@components/popups/crmSecretRequest';
+import showCrmCallPopup from '@components/popups/crmCall';
 import {openCrmTasksTab} from '@lib/crm/createTask';
 import showAddBotToChat from '@components/popups/addBotToChat';
 import openBoosts from '@components/openBoosts';
@@ -97,6 +98,9 @@ export default class ChatTopbar {
   private subtitle: HTMLDivElement;
   private chatUtils: HTMLDivElement;
   private btnCall: HTMLButtonElement;
+  // CRM browser phone: calls the customer over the PBX as the agent's own
+  // extension. Not Telegram's call button, which stays super-admin-only.
+  private btnCrmCall: HTMLButtonElement;
   private btnGroupCall: HTMLButtonElement;
   private btnGroupCallMenu: HTMLElement;
   private btnSearch: HTMLButtonElement;
@@ -225,6 +229,7 @@ export default class ChatTopbar {
       // this.chatAudio ? this.chatAudio.divAndCaption.container : null,
       // this.pinnedMessage ? this.pinnedMessage.pinnedMessageContainer.divAndCaption.container : null,
       // btnJoin / btnMute / btnDirectMessages moved into the chat-input control plate (see input.ts).
+      this.btnCrmCall,
       this.btnCall,
       this.btnGroupCall,
       this.btnGroupCallMenu,
@@ -233,6 +238,7 @@ export default class ChatTopbar {
       this.btnMore
     ].filter(Boolean));
 
+    this.pushButtonToVerify(this.btnCrmCall, this.verifyCrmCallButton);
     this.pushButtonToVerify(this.btnCall, this.verifyCallButton.bind(this, 'voice'));
     this.pushButtonToVerify(this.btnGroupCall, this.verifyVideoChatButton.bind(this, 'nonadmin'));
     this.pushButtonToVerify(this.btnGroupCallMenu, this.verifyRtmpButton.bind(this));
@@ -411,6 +417,11 @@ export default class ChatTopbar {
     if(groupCall?._ !== 'groupCall') return false;
 
     return !groupCall.pFlags.rtmp_stream;
+  };
+
+  private verifyCrmCallButton = async() => {
+    if(useIsCrmReadOnly()() || this.chat.type !== ChatType.Chat || !this.peerId?.isUser() || this.chat.isBot) return false;
+    return this.managers.appCrmManager.isPbxAvailable();
   };
 
   private verifyCallButton = async(type?: CallType) => {
@@ -1083,6 +1094,8 @@ export default class ChatTopbar {
     // first peer change) whose `isStatic` was decided before the chat had a type.
 
     this.btnCall = ButtonIcon('phone', {ariaLabel: 'Call'});
+    this.btnCrmCall = ButtonIcon('phone_filled', {ariaLabel: 'Crm.Call.Button'});
+    this.attachClickEvent(this.btnCrmCall, () => showCrmCallPopup({peerId: this.peerId}));
     this.btnGroupCall = ButtonIcon('videochat', {ariaLabel: 'PeerInfo.Action.VoiceChat'});
     this.btnGroupCallMenu = ButtonMenuToggle({
       buttonOptions: {ariaLabel: 'PeerInfo.Action.VoiceChat'},

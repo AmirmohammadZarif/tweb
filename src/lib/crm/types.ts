@@ -113,6 +113,10 @@ export const CRM_ENDPOINTS = {
   secretRequests: (chatId: string) => `/tickets/by-telegram/${encodeURIComponent(chatId)}/secret-requests`,
   secretRequestRevoke: (chatId: string, id: number) =>
     `/tickets/by-telegram/${encodeURIComponent(chatId)}/secret-requests/${id}/revoke`,
+  // Browser phone: this agent's Janus SIP session, and the chat customer's
+  // contact number (read, and filled in when the CRM has none). See CrmPbxSession.
+  pbxSession: '/pbx/session',
+  customerPhone: (chatId: string) => `/tickets/by-telegram/${encodeURIComponent(chatId)}/phone`,
   // Crash reports — tweb ships as static files, so without this a JS crash in an
   // agent's browser leaves no trace on our side. See @lib/debug/crashReporter.
   clientLogs: '/client-logs'
@@ -721,3 +725,47 @@ export type CrmTelegramLoginAccount = {
   department: string | null,
   access: 'admin' | 'read_only'
 };
+
+// GET pbx/session -> {data: CrmPbxSessionResult}. The same session the CRM
+// panel's call bar gets: a Janus signed token scoped to the SIP plugin, TURN
+// credentials, and the agent's own SIP identity (extension + password). Every
+// credential in it expires; never persist it.
+export type CrmPbxSession = {
+  janus_url: string,
+  janus_token: string,
+  ice_servers: RTCIceServer[],
+  sip: {
+    uri: string,
+    proxy: string,
+    username: string,
+    secret: string,
+    display_name: string
+  },
+  /** Unix seconds. */
+  expires_at: number
+};
+
+/** Why an agent has no browser phone; tweb then hides the call button. */
+export type CrmPbxUnavailableReason = 'disabled' | 'no_extension' | 'forbidden' | 'no_sip_secret';
+
+export type CrmPbxSessionResult = {
+  enabled: boolean,
+  reason: CrmPbxUnavailableReason | null,
+  session: CrmPbxSession | null
+};
+
+// GET/POST customerPhone -> {data: CrmCustomerPhone}
+export type CrmCustomerPhone = {
+  has_customer: boolean,
+  customer_id?: number,
+  name?: string,
+  is_ghost?: boolean,
+  /** Stored 0098… form, null when the customer has no real number. */
+  mobile?: string | null,
+  /** What the PBX dials (0912… for Iran), null when there is none. */
+  dialable?: string | null,
+  has_valid_number?: boolean
+};
+
+/** Why saving a contact number failed, for the popup to explain. */
+export type CrmAssignPhoneError = 'already_set' | 'taken' | 'invalid' | 'failed';
