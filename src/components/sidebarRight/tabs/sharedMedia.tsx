@@ -569,6 +569,7 @@ const SharedMedia: Component = () => {
     ['media', 'MediaFiles'],
     ['notes', 'Crm.Note.Count'],
     ['contracts', 'Crm.Contract.Count'],
+    ['calls', 'Crm.Calls.Count'],
     ['saved', 'SavedMessagesCount'],
     ['files', 'Files'],
     ['links', 'Links'],
@@ -758,6 +759,11 @@ const SharedMedia: Component = () => {
       // does my contract end" answers it here instead of switching to the CRM.
       name: 'Crm.Contract.TabName',
       type: 'contracts'
+    }, {
+      // The customer's PBX calls and their recordings, as far as the CRM lets
+      // this agent see them.
+      name: 'Crm.Calls.TabName',
+      type: 'calls'
     }, {
       inputFilter: 'inputMessagesFilterEmpty',
       name: 'SharedMedia.Saved',

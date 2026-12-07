@@ -1,0 +1,107 @@
+@use "../shared" as *;
+
+// The chat customer's PBX calls: the profile's shared-media "Calls" tab
+// (@components/crmCallsPanel). Same card shape as _crmContracts.scss, with the
+// call's outcome as the edge colour.
+.crm-calls {
+  display: flex;
+  flex-direction: column;
+
+  &-empty {
+    padding: 2rem 1rem;
+    text-align: center;
+    color: var(--secondary-text-color);
+    font-size: var(--font-size-14);
+  }
+
+  &-list {
+    flex: 1 1 auto;
+    padding: 0.5rem 1rem;
+  }
+
+  &-item {
+    --crm-call-edge: var(--secondary-text-color);
+    padding: 0.625rem 0.75rem;
+    margin-bottom: 0.5rem;
+    border-radius: $border-radius-medium;
+    border-inline-start: 3px solid var(--crm-call-edge);
+    background-color: var(--light-secondary-text-color);
+
+    &:last-child {
+      margin-bottom: 0;
+    }
+
+    &--completed {
+      --crm-call-edge: var(--green-color, #31b545);
+    }
+
+    &--missed,
+    &--failed {
+      --crm-call-edge: var(--danger-color);
+    }
+
+    &--ringing,
+    &--in_progress {
+      --crm-call-edge: var(--primary-color);
+    }
+
+    &-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.5rem;
+    }
+
+    &-meta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.25rem 0.75rem;
+      margin-top: 0.25rem;
+      font-size: var(--font-size-13);
+      color: var(--secondary-text-color);
+    }
+
+    &-agent {
+      margin-top: 0.125rem;
+      font-size: var(--font-size-13);
+      color: var(--secondary-text-color);
+    }
+  }
+
+  &-direction {
+    font-weight: var(--font-weight-bold);
+    font-size: var(--font-size-15);
+  }
+
+  &-badge {
+    padding: 0.125rem 0.5rem;
+    border-radius: 0.75rem;
+    font-size: var(--font-size-12);
+    color: #fff;
+    background-color: var(--crm-call-edge);
+    white-space: nowrap;
+  }
+
+  &-play {
+    margin-top: 0.5rem;
+    padding: 0.25rem 0.75rem;
+    border: none;
+    border-radius: $border-radius-medium;
+    background-color: var(--primary-color);
+    color: #fff;
+    font-size: var(--font-size-13);
+    cursor: pointer;
+  }
+
+  &-recording-state {
+    margin-top: 0.5rem;
+    font-size: var(--font-size-13);
+    color: var(--secondary-text-color);
+  }
+
+  &-audio {
+    display: block;
+    width: 100%;
+    margin-top: 0.5rem;
+  }
+}

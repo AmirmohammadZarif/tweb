@@ -117,6 +117,10 @@ export const CRM_ENDPOINTS = {
   // contact number (read, and filled in when the CRM has none). See CrmPbxSession.
   pbxSession: '/pbx/session',
   customerPhone: (chatId: string) => `/tickets/by-telegram/${encodeURIComponent(chatId)}/phone`,
+  // The chat customer's PBX calls, and one call's recording as audio bytes.
+  customerCalls: (chatId: string) => `/tickets/by-telegram/${encodeURIComponent(chatId)}/calls`,
+  callRecording: (chatId: string, callId: number) =>
+    `/tickets/by-telegram/${encodeURIComponent(chatId)}/calls/${callId}/recording`,
   // Crash reports — tweb ships as static files, so without this a JS crash in an
   // agent's browser leaves no trace on our side. See @lib/debug/crashReporter.
   clientLogs: '/client-logs'
@@ -765,6 +769,27 @@ export type CrmCustomerPhone = {
   /** What the PBX dials (0912… for Iran), null when there is none. */
   dialable?: string | null,
   has_valid_number?: boolean
+};
+
+// GET customerCalls -> {data: {enabled, calls: CrmCallLogEntry[]}}
+export type CrmCallLogEntry = {
+  id: number,
+  direction: 'inbound' | 'outbound' | 'internal' | null,
+  status: 'ringing' | 'in_progress' | 'completed' | 'missed' | 'no_answer' | 'busy' | 'failed' | null,
+  /** The other party's number as the PBX sent it. */
+  number: string | null,
+  agent: string | null,
+  /** ISO 8601. */
+  started_at: string | null,
+  /** Answered talk time in seconds; null when nobody answered. */
+  billsec: number | null,
+  has_recording: boolean
+};
+
+export type CrmCallLog = {
+  /** False when this agent may not see calls at all (not "no calls"). */
+  enabled: boolean,
+  calls: CrmCallLogEntry[]
 };
 
 /** Why saving a contact number failed, for the popup to explain. */
