@@ -46,6 +46,7 @@ import {
   EMPTY_CRM_CONFIG,
   CrmContract,
   CrmContractsResult,
+  CrmCallLog,
   CrmProfileFormLink,
   CrmSecretRequest,
   CrmSecretRequestLink,
@@ -1410,6 +1411,40 @@ export default class AppCrmManager extends AppManager {
   }
 
   // ── Browser phone (PBX) ────────────────────────────────────────────────────
+
+  /**
+   * The chat customer's PBX calls, newest first, as far as this agent may see
+   * them. Never rejects: a failed request reads as "no calls" with the log
+   * still enabled, so the tab does not vanish on a network blip.
+   */
+  public async getCallLog(chatId: string): Promise<CrmCallLog> {
+    if(!(await this.isConnected()) || !chatId) return {enabled: false, calls: []};
+
+    try {
+      const result = await this.request<{data: CrmCallLog}>('GET', CRM_ENDPOINTS.customerCalls(chatId), {
+        query: {session_telegram_user_id: this.sessionTelegramUserId()}
+      });
+      return {enabled: !!result?.data?.enabled, calls: result?.data?.calls || []};
+    } catch(err) {
+      this.log.error('getCallLog failed', err);
+      return {enabled: true, calls: []};
+    }
+  }
+
+  /** One call's recording as bytes; see getContractPdf for why not a URL. */
+  public async getCallRecording(chatId: string, callId: number): Promise<ArrayBuffer | undefined> {
+    if(!(await this.isConnected()) || !chatId) return undefined;
+
+    try {
+      return await this.requestBinary(CRM_ENDPOINTS.callRecording(chatId, callId), {
+        session_telegram_user_id: this.sessionTelegramUserId()
+      });
+    } catch(err) {
+      this.log.error('getCallRecording failed', err);
+      return undefined;
+    }
+  }
+
 
   private pbxAvailability: {enabled: boolean, at: number};
 

@@ -115,6 +115,7 @@ import copyMessageMediaWithFeedback from '@components/copyMessageMediaWithFeedba
 import createTopPeersList from '@components/topPeersList';
 import CrmNotesPanel from '@components/crmNotesPanel';
 import CrmContractsPanel from '@components/crmContractsPanel';
+import CrmCallsPanel from '@components/crmCallsPanel';
 import {fastRaf} from '@helpers/schedulers';
 import pause from '@helpers/schedulers/pause';
 import flatten from '@helpers/array/flatten';
@@ -149,7 +150,7 @@ export type SearchSuperContext = {
 
 export type SearchSuperMediaType = 'stories' | 'members' | 'media' |
   'files' | 'links' | 'music' | 'chats' | 'voice' | 'gifs' | 'groups' | 'similar' |
-  'savedDialogs' | 'saved' | 'channels' | 'apps' | 'gifts' | 'posts' | 'botPreviews' | 'notes' | 'contracts';
+  'savedDialogs' | 'saved' | 'channels' | 'apps' | 'gifts' | 'posts' | 'botPreviews' | 'notes' | 'contracts' | 'calls';
 export type SearchSuperMediaTab = {
   inputFilter?: SearchSuperType,
   name: LangPackKey,
@@ -2611,6 +2612,36 @@ export default class AppSearchSuper {
     return Promise.resolve();
   }
 
+  // The customer's PBX calls. Same shape as loadCrmContracts.
+  private loadCrmCalls({mediaTab}: SearchSuperLoadTypeOptions) {
+    const {peerId} = this.searchContext;
+    this.loaded[mediaTab.type] = true;
+
+    if(!peerId?.isUser() || mediaTab.menuTab.classList.contains('hide')) {
+      this.setCounter(mediaTab.type, 0);
+      this.afterPerforming(0, mediaTab);
+      return Promise.resolve();
+    }
+
+    const middleware = this.middleware.get();
+    createRoot((dispose) => {
+      middleware.onClean(dispose);
+
+      const element = CrmCallsPanel({
+        peerId,
+        onCountChange: (count) => {
+          if(!middleware()) return;
+          this.setCounter(mediaTab.type, count);
+        }
+      }) as HTMLElement;
+
+      mediaTab.itemsTab.replaceChildren(element);
+    });
+
+    this.afterPerforming(1, mediaTab);
+    return Promise.resolve();
+  }
+
   /**
    * The peers like the one in view: a channel's similar channels, a bot's similar bots. Without Premium the
    * server gives a part of them, with the count of them all
@@ -3212,6 +3243,8 @@ export default class AppSearchSuper {
       promise = this.loadCrmNotes(options);
     } else if(type === 'contracts') {
       promise = this.loadCrmContracts(options);
+    } else if(type === 'calls') {
+      promise = this.loadCrmCalls(options);
     }
 
     if(promise) {
@@ -3445,6 +3478,7 @@ export default class AppSearchSuper {
       canViewBotPreviews,
       canViewNotes,
       canViewContracts,
+      canViewCalls,
       profileTabsData,
       maybePinnedGifts
     ] = await Promise.all([
@@ -3458,6 +3492,7 @@ export default class AppSearchSuper {
       this.canViewBotPreviews(),
       this.canViewNotes(),
       this.canViewContracts(),
+      this.canViewCalls(),
       this.getProfileTabsData(),
       peerId === rootScope.myId && this.managers.appGiftsManager.getPinnedGifts(peerId)
     ]);
@@ -3505,6 +3540,7 @@ export default class AppSearchSuper {
     const botPreviewsTab = this.mediaTabsMap.get('botPreviews');
     const notesTab = this.mediaTabsMap.get('notes');
     const contractsTab = this.mediaTabsMap.get('contracts');
+    const callsTab = this.mediaTabsMap.get('calls');
 
     const giftsCount = profileTabsData.giftsCount ?? 0;
     const showGiftsTab = canViewGifts && giftsCount !== 0;
@@ -3519,7 +3555,8 @@ export default class AppSearchSuper {
       [giftsTab, showGiftsTab],
       [botPreviewsTab, canViewBotPreviews],
       [notesTab, canViewNotes],
-      [contractsTab, canViewContracts]
+      [contractsTab, canViewContracts],
+      [callsTab, canViewCalls]
     ];
 
     a.forEach(([tab, value]) => {
@@ -4078,6 +4115,19 @@ export default class AppSearchSuper {
     }
 
     return this.managers.appCrmManager.isConnected();
+  }
+
+  // Calls show only for agents the CRM lets see calls at all: asking costs one
+  // request, and a tab that is always empty would read as "never called".
+  public async canViewCalls() {
+    const {peerId, threadId} = this.searchContext;
+    if(threadId || !peerId?.isUser() || !this.mediaTabsMap.has('calls')) {
+      return false;
+    }
+
+    if(!(await this.managers.appCrmManager.isConnected())) return false;
+    const log = await this.managers.appCrmManager.getCallLog('' + peerId.toUserId());
+    return log.enabled;
   }
 
   public async canViewBotPreviews() {
