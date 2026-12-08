@@ -1,3 +1,4 @@
+import type {CrmTicketCloseOptions} from '@lib/crm/types';
 import {AppManager} from '@appManagers/manager';
 import {getDatabaseState} from '@config/databases/state';
 import ctx from '@environment/ctx';
@@ -891,8 +892,8 @@ export default class AppCrmManager extends AppManager {
     return this.request('POST', `${CRM_ENDPOINTS.tickets}/${ticketId}/note`, {body: {text}});
   }
 
-  public async updateTicketStatus(ticketId: number, status: CrmTicketStatus) {
-    const result = await this.request('PATCH', `${CRM_ENDPOINTS.tickets}/${ticketId}/status`, {body: {status}});
+  public async updateTicketStatus(ticketId: number, status: CrmTicketStatus, closeOptions?: CrmTicketCloseOptions) {
+    const result = await this.request('PATCH', `${CRM_ENDPOINTS.tickets}/${ticketId}/status`, {body: {status, ...closeOptions}});
     this.getOpenTicketPeerIds(true);
     return result;
   }

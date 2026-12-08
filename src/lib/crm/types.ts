@@ -794,3 +794,8 @@ export type CrmCallLog = {
 
 /** Why saving a contact number failed, for the popup to explain. */
 export type CrmAssignPhoneError = 'already_set' | 'taken' | 'invalid' | 'failed';
+
+export type CrmTicketCloseOptions = {
+  close_message_mode: 'standard' | 'silent' | 'custom',
+  close_message?: string
+};
