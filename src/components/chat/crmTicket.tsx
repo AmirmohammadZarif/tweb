@@ -9,7 +9,7 @@ import rootScope from '@lib/rootScope';
 import Chat from '@components/chat/chat';
 import type ChatTopbar from '@components/chat/topbar';
 import TopbarPlate, {createTopbarPlate, TopbarPlateController} from '@components/chat/topbarPlate';
-import {CrmNote, CrmTicketEvent, CrmTicketRef} from '@lib/crm/types';
+import {CrmNote, CrmTicketCloseOptions, CrmTicketEvent, CrmTicketRef} from '@lib/crm/types';
 import crmRealtime from '@lib/crm/crmRealtime';
 import {showCrmLoginIfNeeded} from '@components/popups/crmLogin';
 import {toastNew} from '@components/toast';
@@ -145,7 +145,7 @@ export default function createChatCrmTicketPlate(
         loadState={loadState}
         busy={busy}
         reconnectNeeded={reconnectNeeded}
-        onClose={() => closeTicket()}
+        onClose={() => requestCloseTicket()}
         onReconnect={openCrmLogin}
         onRetry={() => load(currentPeerId, 0, true)}
       />
@@ -452,21 +452,33 @@ export default function createChatCrmTicketPlate(
   rootScope.addEventListener('crm_note_push', onNotePush);
   rootScope.addEventListener('crm_note_delete_push', onNoteDeletePush);
 
-  const closeTicket = async() => {
+  const requestCloseTicket = async() => {
     const current = ticket();
-    if(!current || current.status !== 'open' || busy()) return;
-
     const peerId = currentPeerId;
+    if(!current || current.status !== 'open' || busy()) return;
+    const {default: showCloseTicketPopup} = await import('@components/popups/crmCloseTicket');
+    if(peerId !== currentPeerId || current.id !== ticket()?.id) return;
+    showCloseTicketPopup({
+      close: (options) => closeTicket(current.id, peerId, options)
+    });
+  };
+
+  const closeTicket = async(ticketId: number, peerId: PeerId, options: CrmTicketCloseOptions): Promise<boolean> => {
+    const current = ticket();
+    if(!current || current.id !== ticketId || peerId !== currentPeerId || current.status !== 'open' || busy()) return false;
+
     setBusy(true);
     try {
-      await managers.appCrmManager.updateTicketStatus(current.id, 'closed');
-      if(peerId !== currentPeerId) return;
+      await managers.appCrmManager.updateTicketStatus(current.id, 'closed', options);
+      if(peerId !== currentPeerId) return true;
       const event: CrmTicketEvent = {type: 'closed', at: new Date().toISOString()};
       apply(peerId, {...current, status: 'closed', events: [...(current.events || []), event]});
+      return true;
     } catch(err) {
       const status = (err as Error & {status?: number})?.status;
       toastNew({langPackKey: status === 403 ? 'Crm.Ticket.CloseForbidden' : 'Crm.Ticket.CloseFailed'});
       if(peerId === currentPeerId) load(peerId, 0, true);
+      return false;
     } finally {
       setBusy(false);
     }
@@ -477,7 +489,7 @@ export default function createChatCrmTicketPlate(
     setPeerId,
     hide,
     getTicket: () => ticket(),
-    close: () => closeTicket(),
+    close: () => requestCloseTicket(),
     getNotes: () => notes(),
     // Also true on notes alone: with cross-department sharing an agent can have
     // no ticket of their own here and still have a colleague's shared note to read.

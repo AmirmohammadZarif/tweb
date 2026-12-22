@@ -62,6 +62,14 @@ const openOwnQrCode = async(ctx: PopupStoryContext) => {
 
 defineStories('Chat & moderation', [
   {
+    id: 'crmCloseTicket',
+    title: 'CRM — close with standard, silent or custom message',
+    open: async() => {
+      const {default: showCloseTicketPopup} = await import('@components/popups/crmCloseTicket');
+      showCloseTicketPopup({close: async() => true});
+    }
+  },
+  {
     id: 'toggleReadDate/lastSeen',
     title: 'Show last seen — premium upsell',
     open: async(ctx) => {
