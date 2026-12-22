@@ -4,6 +4,7 @@ import indexOfAndSplice from '@helpers/array/indexOfAndSplice';
 import rootScope from '@lib/rootScope';
 import {FOLDER_ID_ALL, FOLDER_ID_ARCHIVE, FOLDER_ID_CRM_OPEN_TICKETS, REAL_FOLDERS} from '@appManagers/constants';
 import type {MyDialogFilter} from '@lib/storages/filters';
+import getFolderTabsOrder from '@appManagers/utils/dialogs/getFolderTabsOrder';
 import type {ReadingManagers} from '@lib/managers';
 import {bindManagersToSession} from '@lib/accounts/bindManagersToAccount';
 
@@ -38,7 +39,8 @@ async function getNotificationCountForFilter(filterId: number, managers: Reading
 const useFoldersStore = createRoot(() => {
   const [selectedFolderId, _setSelectedFolderId] = createSignal<number>(FOLDER_ID_ALL);
   const [folderItems, setFolderItems] = createStore<StoredFolder[]>([]);
-  const selectedFolderIndex = createMemo(() => folderItems.findIndex(({id}) => id === selectedFolderId()));
+  const getFolderIndex = (folderId: number) => folderItems.findIndex((item) => item.id === folderId);
+  const selectedFolderIndex = createMemo(() => getFolderIndex(selectedFolderId()));
 
   let setSelectedFolderId: (index: number, dontAnimate?: boolean) => any;
   const [onClick, setOnClick] = createSignal<typeof setSelectedFolderId>();
@@ -47,10 +49,25 @@ const useFoldersStore = createRoot(() => {
     setSelectedFolderId = onClick();
   });
 
-  // * the folders' events come in bursts - a reload is updates, removals and an order at once - while what a tab
-  // * shows of a folder is read from the worker in between. So what comes back is written onto the tabs as they are
-  // * then, never onto a copy taken before the read, and only while it is still the latest word on its folder:
-  // * every event of a folder, and a hydration, marks it, and what was asked for before its last mark is dropped
+  const [joinedFolderId, setJoinedFolderId] = createSignal<number>();
+  createEffect(() => {
+    const folderId = joinedFolderId();
+    const index = folderId === undefined ? -1 : getFolderIndex(folderId);
+    if(index === -1) {
+      return;
+    }
+
+    setJoinedFolderId(undefined);
+    untrack(() => setSelectedFolderId(index));
+  });
+
+  const forgetJoinedFolder = (folderId: number) => {
+    if(untrack(joinedFolderId) === folderId) {
+      setJoinedFolderId(undefined);
+    }
+  };
+
+  // events come in bursts while a tab's folder is read from the worker in between: write what comes back onto the tabs as they are then, and only while it is the latest word on its folder (every event and hydration marks it)
   let lastMark = 0;
   const marks = new Map<number, number>();
   const markFolder = (folderId: number) => {
@@ -61,8 +78,7 @@ const useFoldersStore = createRoot(() => {
 
   const isLatestMark = (folderId: number, mark: number) => marks.get(folderId) === mark;
 
-  // * the folders' order as the events have left it, taken as they come - with a place for a folder still being
-  // * read. A new folder is the last one until an order says otherwise, as the worker places it
+  // Keep slots for folders whose reads are pending so the server's order survives out-of-order replies.
   let order: number[] = [];
   // * the support fork's Open Tickets folder is the client's own: no order the server sends names it, and its list
   // * stands right after All (`appDialogsManager` places it there by its localId) - its tab has to stand there too,
@@ -75,7 +91,7 @@ const useFoldersStore = createRoot(() => {
   };
 
   function updateFolderItem(folderId: number, payload: Partial<StoredFolder>) {
-    const idx = folderItems.findIndex((item) => item.id === folderId);
+    const idx = getFolderIndex(folderId);
     if(idx === -1) {
       return;
     }
@@ -111,15 +127,15 @@ const useFoldersStore = createRoot(() => {
       };
     }
 
-    const [notifications, folder] = await Promise.all([
+    const [notifications, chatsCount] = await Promise.all([
       getNotificationCountForFilter(filter.id, managers),
-      managers.dialogsStorage.getFolder(filter.id)
+      managers.dialogsStorage.getFolderDialogsCount(filter.id)
     ]);
 
     return {
       id: filter.id,
       notifications: notifications,
-      chatsCount: folder?.dialogs?.length || 0,
+      chatsCount: chatsCount || 0,
       filter
     };
   }
@@ -146,18 +162,17 @@ const useFoldersStore = createRoot(() => {
     // * before anything else: the folder may be on its way in still, and is not to come
     markFolder(filterId);
     indexOfAndSplice(order, filterId);
+    forgetJoinedFolder(filterId);
 
     const items = [...folderItems];
-    const existingItemIndex = items.findIndex((item) => item.id === filterId);
+    const existingItemIndex = getFolderIndex(filterId);
 
     if(existingItemIndex === -1) return;
 
     items.splice(existingItemIndex, 1);
-    const length = items.length;
     setFolderItems(items);
 
-    const selectedId = untrack(selectedFolderId);
-    if(length >= selectedId || selectedId === filterId) {
+    if(untrack(selectedFolderId) === filterId) {
       setSelectedFolderId(0);
     }
   }
@@ -169,14 +184,22 @@ const useFoldersStore = createRoot(() => {
 
   let lastHydrationId = 0;
   let listenersInited = false;
+  // the counts a hydration reads are as of its start: folders whose count changed meanwhile are read again once it has written
+  let changedWhileReading = new Set<number>();
+  let allChangedWhileReading = false;
   async function hydrateFilters(filters: MyDialogFilter[]) {
     const hydrationId = ++lastHydrationId;
-    const folderFilters = filters
-    .filter((filter) => filter.id !== FOLDER_ID_ARCHIVE)
-    .sort((a, b) => a.localId - b.localId);
+    changedWhileReading = new Set();
+    allChangedWhileReading = false;
+    initNotificationListeners();
+    // before the reads start: a folder's event during them marks it, and the hydration's copy is dropped
+    if(!listenersInited) {
+      listenersInited = true;
+      initListeners();
+    }
 
-    // * the hydration is the word on every folder known: the ones it has are written, the rest go - each unless an
-    // * event of its own comes after
+    const folderFilters = getFolderTabsOrder(filters);
+
     const marked = folderFilters.map((filter) => markFolder(filter.id));
     const hydratedIds = folderFilters.map((filter) => filter.id);
     const leaving = new Map<number, number>();
@@ -198,6 +221,7 @@ const useFoldersStore = createRoot(() => {
       if(isLatestMark(folderId, mark)) {
         gone.add(folderId);
         indexOfAndSplice(order, folderId);
+        forgetJoinedFolder(folderId);
       }
     });
 
@@ -216,33 +240,45 @@ const useFoldersStore = createRoot(() => {
     });
 
     setFolderItems(sortByOrder(nextItems));
-    if(!listenersInited) {
-      listenersInited = true;
-      initListeners();
+
+    if(allChangedWhileReading) {
+      folderItems.forEach((item) => updateFolderNotifications(item.id));
+    } else {
+      changedWhileReading.forEach((folderId) => {
+        if(getFolderIndex(folderId) !== -1) updateFolderNotifications(folderId);
+      });
     }
   }
 
-  // * the tab goes to another account: these folders are not its, and whatever is still being read for them -
-  // * a hydration included - is for the previous account; the lists they open are gone already
+  // the tab went to another account: whatever is still being read, a hydration included, is for the previous one
   function resetForAccountSwitch() {
     ++lastHydrationId;
     marks.clear();
     order = [];
+    setJoinedFolderId(undefined);
     setFolderItems([]);
     _setSelectedFolderId(FOLDER_ID_ALL);
   }
 
-  function initListeners() {
+  let notificationListenersInited = false;
+  function initNotificationListeners() {
+    if(notificationListenersInited) return;
+    notificationListenersInited = true;
+
     rootScope.addEventListener('dialog_flush', ({dialog}) => {
       if(!dialog) return;
+      allChangedWhileReading = true;
       updateAllFolderNotifications();
     });
 
     rootScope.addEventListener('folder_unread', (filter) => {
       if(filter.id < 0) return;
+      changedWhileReading.add(filter.id);
       updateFolderNotifications(filter.id);
     });
+  }
 
+  function initListeners() {
     rootScope.addEventListener('crm_open_tickets_update', () => {
       updateFolderNotifications(FOLDER_ID_CRM_OPEN_TICKETS);
     });
@@ -264,7 +300,9 @@ const useFoldersStore = createRoot(() => {
     });
 
     rootScope.addEventListener('filter_joined', (filter) => {
-      setSelectedFolderId(filter.id);
+      if(filter) {
+        setJoinedFolderId(filter.id);
+      }
     });
 
     rootScope.addEventListener('premium_toggle', async(isPremium) => {
@@ -274,7 +312,6 @@ const useFoldersStore = createRoot(() => {
 
       const folderId = untrack(selectedFolderId);
       const isFolderAvailable = await rootScope.managers.filtersStorage.isFilterIdAvailable(folderId);
-      // * another folder picked meanwhile is the user's choice
       if(!isFolderAvailable && untrack(selectedFolderId) === folderId) {
         setSelectedFolderId(FOLDER_ID_ALL);
       }
@@ -286,6 +323,7 @@ const useFoldersStore = createRoot(() => {
     setSelectedFolderId: _setSelectedFolderId,
     selectedFolderIndex,
     folderItems,
+    getFolderIndex,
     hydrateFilters,
     resetForAccountSwitch,
     onClick,

@@ -10,8 +10,6 @@ function createWebView(origin?: string) {
   return webView;
 }
 
-// a frame that navigated away keeps the same WindowProxy, so `source` alone still resolves —
-// only the origin tells the two documents apart
 function postFromFrame(webView: TelegramWebView, origin: string) {
   window.dispatchEvent(new MessageEvent('message', {
     data: JSON.stringify({eventType: 'web_app_ready', eventData: ''}),
@@ -98,5 +96,13 @@ describe('TelegramWebView origin binding', () => {
     webView.dispatchWebViewEvent('popup_closed', {});
 
     expect(postMessage).toHaveBeenCalledWith(expect.any(String), '*');
+  });
+
+  test('an answer to a frame that is gone is dropped', () => {
+    const webView = track(createWebView(MINI_APP_ORIGIN));
+    webView.destroy();
+    webView.iframe.remove();
+
+    expect(() => webView.dispatchWebViewEvent('popup_closed', {button_id: 'ok'})).not.toThrow();
   });
 });

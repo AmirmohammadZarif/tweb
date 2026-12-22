@@ -20,20 +20,24 @@ type EmojiLangPack = {
     [keyword: string]: string[],
   },
   version: number,
-  langCode: string
+  langCode: string,
+  // a pack kept before differences replaced a keyword's emoji (format 0) may hold wrong emoji and is fetched whole again
+  format: number
 };
+
+const EMOJI_LANG_PACK_FORMAT = 2;
 
 const EMOJI_LANG_PACK: EmojiLangPack = {
   keywords: {},
   version: 0,
-  langCode: App.langPackCode
+  langCode: App.langPackCode,
+  format: EMOJI_LANG_PACK_FORMAT
 };
 
 const RECENT_MAX_LENGTH = 32;
 
 type EmojiType = 'native' | 'custom';
 type EmojiGroupType = 'esg' | 'stickers' | 'status' | 'profilePhoto';
-// * the stickers panel has groups of its own, as tdesktop's EmojiStatuses::requestStickerGroups asks for them
 const EMOJI_GROUPS_METHODS: {[type in EmojiGroupType]: 'messages.getEmojiGroups' | 'messages.getEmojiStickerGroups' | 'messages.getEmojiStatusGroups' | 'messages.getEmojiProfilePhotoGroups'} = {
   esg: 'messages.getEmojiGroups',
   stickers: 'messages.getEmojiStickerGroups',
@@ -62,66 +66,6 @@ export class AppEmojiManager extends AppManager {
 
   private emojiGroups: {[type in EmojiGroupType]?: MaybePromise<{group: EmojiGroup, document: MyDocument}[]>} = {};
 
-  /* public getPopularEmoji() {
-    return stateStorage.get('emojis_popular').then((popEmojis) => {
-      var result = []
-      if (popEmojis && popEmojis.length) {
-        for (var i = 0, len = popEmojis.length; i < len; i++) {
-          result.push({code: popEmojis[i][0], rate: popEmojis[i][1]})
-        }
-        callback(result)
-        return
-      }
-
-      return stateStorage.get('emojis_recent').then((recentEmojis) => {
-        recentEmojis = recentEmojis || popular || []
-        var shortcut
-        var code
-        for (var i = 0, len = recentEmojis.length; i < len; i++) {
-          shortcut = recentEmojis[i]
-          if (Array.isArray(shortcut)) {
-            shortcut = shortcut[0]
-          }
-          if (shortcut && typeof shortcut === 'string') {
-            if (shortcut.charAt(0) == ':') {
-              shortcut = shortcut.substr(1, shortcut.length - 2)
-            }
-            if (code = shortcuts[shortcut]) {
-              result.push({code: code, rate: 1})
-            }
-          }
-        }
-        callback(result)
-      });
-    });
-  }
-
-  function pushPopularEmoji (code) {
-    getPopularEmoji(function (popularEmoji) {
-      var exists = false
-      var count = popularEmoji.length
-      var result = []
-      for (var i = 0; i < count; i++) {
-        if (popularEmoji[i].code == code) {
-          exists = true
-          popularEmoji[i].rate++
-        }
-        result.push([popularEmoji[i].code, popularEmoji[i].rate])
-      }
-      if (exists) {
-        result.sort(function (a, b) {
-          return b[1] - a[1]
-        })
-      } else {
-        if (result.length > 41) {
-          result = result.slice(0, 41)
-        }
-        result.push([code, 1])
-      }
-      ConfigStorage.set({emojis_popular: result})
-    })
-  } */
-
   public getEmojiKeywords(langCode: string = App.langPackCode) {
     const promise = this.getKeywordsPromises[langCode];
     if(promise) {
@@ -130,13 +74,19 @@ export class AppEmojiManager extends AppManager {
 
     const storageKey: any = 'emojiKeywords_' + langCode;
     return this.getKeywordsPromises[langCode] = this.appStateManager.storage.get(storageKey).then((pack: EmojiLangPack) => {
+      // * one of an older format is fetched whole once more - and is what there is, should that fail
+      let older: EmojiLangPack;
+      if(isObject(pack) && pack.format !== EMOJI_LANG_PACK_FORMAT) {
+        older = pack;
+        pack = undefined;
+      }
+
       if(!isObject(pack)) {
         pack = {} as any;
       }
 
       validateInitObject(EMOJI_LANG_PACK, pack);
 
-      // important
       pack.langCode = langCode;
       this.keywordLangPacks[langCode] = pack;
 
@@ -146,11 +96,19 @@ export class AppEmojiManager extends AppManager {
       }).then((keywordsDifference) => {
         pack.version = keywordsDifference.version;
 
+        // a difference adds the emoji of `emojiKeyword` and removes those of `emojiKeywordDeleted`, as tdesktop does (from version 0 every keyword comes as an addition)
         const packKeywords = pack.keywords;
-        const keywords = keywordsDifference.keywords;
-        for(let i = 0, length = keywords.length; i < length; ++i) {
-          const {keyword, emoticons} = keywords[i];
-          packKeywords[keyword] = emoticons;
+        for(const entry of keywordsDifference.keywords) {
+          const {keyword, emoticons} = entry;
+          // * its own emoji only: a keyword can be a name an object has already ('constructor')
+          const kept = Object.prototype.hasOwnProperty.call(packKeywords, keyword) ? packKeywords[keyword] : [];
+          if(entry._ === 'emojiKeywordDeleted') {
+            const left = kept.filter((emoticon) => !emoticons.includes(emoticon));
+            if(left.length) packKeywords[keyword] = left;
+            else delete packKeywords[keyword];
+          } else {
+            packKeywords[keyword] = filterUnique(kept.concat(emoticons));
+          }
         }
 
         this.appStateManager.storage.set({
@@ -159,6 +117,12 @@ export class AppEmojiManager extends AppManager {
 
         return pack;
       }, () => {
+        if(older) {
+          older.langCode = langCode;
+          this.keywordLangPacks[langCode] = older;
+          return older;
+        }
+
         return pack;
       });
     });
@@ -216,7 +180,6 @@ export class AppEmojiManager extends AppManager {
 
     q = q.toLowerCase().replace(/_/g, ' ');
 
-    // const perf = performance.now();
     let emojis: Array<string>/* , docIds: Array<DocId> */;
     if(q.trim()) {
       const set = this.index.search(q, minChars);
@@ -246,25 +209,6 @@ export class AppEmojiManager extends AppManager {
     });
 
     appEmojis.length = Math.min(limit, appEmojis.length);
-    // docIds = emojis.reduce((acc, emoji) => {
-    //   acc.push(...customEmojiIndex.search(emoji));
-    //   return acc;
-    // }, []);
-
-    // docIds = filterUnique(docIds);
-    // docIds.length = Math.min(40, docIds.length);
-
-    // appEmojis.push(
-    //   ...(docIds || []).map((docId) => ({docId, emoji: ''})),
-    //   ...emojis.map((emoji) => ({emoji}))
-    // );
-    // console.log('searchEmojis', q, 'time', performance.now() - perf);
-
-    /* for(let i = 0, length = emojis.length; i < length; ++i) {
-      if(emojis[i].includes(zeroWidthJoiner) && !emojis[i].includes('\ufe0f')) {
-        emojis[i] += '\ufe0f';
-      }
-    } */
 
     return appEmojis;
   }
@@ -364,6 +308,14 @@ export class AppEmojiManager extends AppManager {
     });
   }
 
+  /**
+   * Batch across renderers to avoid FLOOD_WAIT when a page requests emoji for many cards at once. Missing
+   * documents yield `undefined`.
+   */
+  public getCustomEmojiDocumentsTogether(docIds: DocId[]) {
+    return Promise.all(docIds.map((docId) => this.getCustomEmojiDocument(docId)));
+  }
+
   public getCachedCustomEmojiDocuments(docIds: DocId[]) {
     return docIds.map((docId) => this.appDocsManager.getDoc(docId));
   }
@@ -379,11 +331,12 @@ export class AppEmojiManager extends AppManager {
       do {
         const ids = allIds.splice(0, 100);
         const promise = this.getCustomEmojiDocuments(ids).then((docs) => {
-          docs.forEach((doc, idx) => {
-            const docId = ids[idx];
+          // by id: the answer is not bound to the order asked, and an unknown id is answered with nothing, or it would be asked again forever
+          const byId = new Map(docs.filter(Boolean).map((doc) => ['' + doc.id, doc]));
+          ids.forEach((docId) => {
             const deferred = this.getCustomEmojiDocumentPromises.get(docId);
             this.getCustomEmojiDocumentPromises.delete(docId);
-            deferred.resolve(doc);
+            deferred.resolve(byId.get('' + docId));
           });
         });
 
@@ -443,7 +396,7 @@ export class AppEmojiManager extends AppManager {
           pushPremiumGroup(messagesEmojiGroups.groups);
         }
 
-        const documents = await Promise.all(messagesEmojiGroups.groups.map((emojiGroup) => this.getCustomEmojiDocument(emojiGroup.icon_emoji_id)));
+        const documents = await this.getCustomEmojiDocumentsTogether(messagesEmojiGroups.groups.map((emojiGroup) => emojiGroup.icon_emoji_id));
         return this.emojiGroups[type] = messagesEmojiGroups.groups.map((group, idx) => {
           return {group, document: documents[idx]};
         });

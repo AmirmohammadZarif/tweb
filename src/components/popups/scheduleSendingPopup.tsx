@@ -10,6 +10,7 @@ import {hideToast, toastNew} from '@components/toast';
 import anchorCallback from '@helpers/dom/anchorCallback';
 import {SEND_WHEN_ONLINE_TIMESTAMP} from '@appManagers/constants';
 import rootScope from '@lib/rootScope';
+import tsNow from '@helpers/tsNow';
 import {hotReloadGuard} from '@lib/solidjs/hotReloadGuardProvider';
 
 const DAY = 86400;
@@ -24,6 +25,17 @@ const REPEAT_OPTIONS: {value: number, label: () => HTMLElement}[] = [
   {value: 365 * DAY, label: () => i18n('Schedule.Repeat.Yearly')}
 ];
 
+const SCHEDULE_MIN_SECONDS = 10;
+
+export function refuseScheduleTimeInPast(timestamp: number) {
+  if(timestamp === SEND_WHEN_ONLINE_TIMESTAMP || timestamp > tsNow(true) + SCHEDULE_MIN_SECONDS) {
+    return false;
+  }
+
+  toastNew({langPackKey: 'Schedule.TimeInPast'});
+  return true;
+}
+
 export type ScheduleSendingPopupOptions = {
   initDate?: Date,
   addMinutes?: boolean,
@@ -34,18 +46,6 @@ export type ScheduleSendingPopupOptions = {
   onPick: (timestamp: number, repeatPeriod: number | undefined, silent: boolean) => void
 };
 
-/**
- * Schedule-message variant of the date picker.
- *
- * Wraps {@link showDatePickerPopup} with two schedule-specific extras that
- * don't belong in the generic picker:
- *  - a "Repeat" row (premium-gated) that surfaces a recurring period selector
- *  - a "Send when online" secondary footer button that emits a sentinel
- *    {@link SEND_WHEN_ONLINE_TIMESTAMP}
- *
- * The picker stays domain-agnostic; everything specific to scheduling
- * messages lives here.
- */
 export default function showScheduleSendingPopup(opts: ScheduleSendingPopupOptions): void {
   // Plain mutable variable rather than a Solid signal — we only need to read
   // it once at confirm time, and the RepeatRow component owns the reactive
@@ -56,8 +56,13 @@ export default function showScheduleSendingPopup(opts: ScheduleSendingPopupOptio
   showDatePickerPopup({
     initDate: opts.initDate ?? new Date(),
     addMinutes: opts.addMinutes ?? (opts.initDate === undefined),
+    minDate: new Date(),
     withTime: true,
     onPick: (timestamp) => {
+      if(refuseScheduleTimeInPast(timestamp)) {
+        return false;
+      }
+
       opts.onPick(timestamp, selectedRepeatPeriod || undefined, selectedSilent);
     },
     headerActions: opts.canSendSilently === false ? undefined : () => (

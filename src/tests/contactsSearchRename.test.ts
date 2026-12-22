@@ -1,0 +1,38 @@
+import {describe, expect, it, vi} from 'vitest';
+import '@helpers/peerIdPolyfill';
+import type {User} from '@layer';
+import noop from '@helpers/noop';
+import {makeContactUser, makeContactsAnswer, makeUserSavingManager} from '@/tests/helpers/contactsManager';
+
+const USER_ID = 10 as UserId;
+
+const contact = (first_name: string, username?: string): User.user => ({
+  ...makeContactUser(USER_ID, first_name),
+  usernames: username ? [{_: 'username', username, pFlags: {active: true}}] : undefined
+});
+
+async function setup() {
+  const {manager, invokeApi} = makeUserSavingManager();
+  Object.assign(manager as any, {appStoriesManager: {saveApiPeerStories: noop}});
+  invokeApi.mockResolvedValue(makeContactsAnswer([USER_ID], [contact('Anna')]));
+  await manager.getContacts();
+
+  return manager;
+}
+
+describe('a contact found by search', () => {
+  it('is found by the name they were given, not the old one', async() => {
+    const manager = await setup();
+    manager.saveApiUser(contact('Annie'));
+
+    expect(await manager.getContacts('annie')).toEqual([USER_ID]);
+    expect(await manager.getContacts('anna')).toEqual([]);
+  });
+
+  it('is found by a new username', async() => {
+    const manager = await setup();
+    manager.saveApiUser(contact('Anna', 'anna_new'));
+
+    expect(await manager.getContacts('anna_new')).toEqual([USER_ID]);
+  });
+});

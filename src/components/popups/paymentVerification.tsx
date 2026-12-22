@@ -5,12 +5,13 @@ import {createSignal, onCleanup, onMount} from 'solid-js';
 import I18n, {i18n} from '@lib/langPack';
 import Button from '@components/buttonTsx';
 import safeWindowOpen from '@helpers/dom/safeWindowOpen';
+import {addSameOriginForForeignPage} from '@lib/richTextProcessor/matchUrlProtocol';
 import {hotReloadGuard} from '@lib/solidjs/hotReloadGuardProvider';
 
 export function createVerificationIframe(options: ConstructorParameters<typeof TelegramWebView>[0]) {
   const result = new TelegramWebView({
     ...options,
-    sandbox: 'allow-forms allow-scripts allow-same-origin allow-modals'
+    sandbox: addSameOriginForForeignPage('allow-forms allow-scripts allow-modals', options.url)
   });
   const {iframe} = result;
   iframe.allow = 'payment';
