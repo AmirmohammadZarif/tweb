@@ -510,7 +510,7 @@ const boot = async() => {
 
   themeController.setThemeListener();
 
-  if((langPack.localVersion !== I18n.getLocalVersion() || true) && IS_BETA) {
+  if(langPack.localVersion !== I18n.getLocalVersion() || IS_BETA) {
     I18n.getLangPackAndApply(langPack.lang_code);
   } else {
     checkLangPackForUpdates();

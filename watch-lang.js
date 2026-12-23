@@ -70,6 +70,17 @@ ${HASH_PREFIX}${hash}
   }
 };
 
+// A production build starts from a fresh checkout (the file is gitignored), so a counter would ship the same number
+// every time and browsers would keep the previous build's strings: there the number is the strings' hash.
+const writeBuildVersion = () => {
+  const hash = getStringsHash();
+  const version = parseInt(hash.slice(0, 12), 16);
+  fs.writeFileSync(EDIT_FILE_PATH, `const langPackLocalVersion = ${version};export default langPackLocalVersion;
+${HASH_PREFIX}${hash}
+`, 'utf8');
+  return version;
+};
+
 const checkFilesExist = () => {
   for(const filePath of LANG_FILES) {
     if(!fs.existsSync(filePath)) {
@@ -161,5 +172,6 @@ if(require.main === module) {
 module.exports = {
   watchLangFile,
   watchLangFileWithInterval,
-  updateVersionIfChanged
+  updateVersionIfChanged,
+  writeBuildVersion
 };

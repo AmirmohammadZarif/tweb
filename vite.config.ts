@@ -24,7 +24,7 @@ import {fileURLToPath} from 'url';
 
 // CommonJS, which a config evaluated as an ES module (`--configLoader runner`) cannot import
 const require = createRequire(import.meta.url);
-const {watchLangFile} = require('./watch-lang.js') as typeof import('./watch-lang.js');
+const {watchLangFile, writeBuildVersion} = require('./watch-lang.js') as typeof import('./watch-lang.js');
 const {watchScssTypes} = require('./scss-types.js') as typeof import('./scss-types.js');
 
 const rootDir = path.dirname(fileURLToPath(import.meta.url));
@@ -61,6 +61,8 @@ if(isDEV) {
     // the generated `*.module.d.scss.ts` is kept in step here, or the editor reports a renamed class as missing
     watchScssTypes();
   }
+} else if(process.env.NODE_ENV === 'production') {
+  writeBuildVersion();
 }
 
 const handlebarsPlugin = handlebars({
