@@ -2,11 +2,14 @@ import {copyTextToClipboard} from '@helpers/clipboard';
 import cancelEvent from '@helpers/dom/cancelEvent';
 import findUpClassName from '@helpers/dom/findUpClassName';
 import toggleDisability from '@helpers/dom/toggleDisability';
+import noop from '@helpers/noop';
+import {wrapAsyncClickHandler} from '@helpers/wrapAsyncClickHandler';
 import {KeyboardButton, KeyboardInlineButton, Message, ReplyMarkup, InlineQueryPeerType} from '@layer';
 import {i18n} from '@lib/langPack';
 import wrapRichText from '@lib/richTextProcessor/wrapRichText';
 import rootScope from '@lib/rootScope';
 import isEphemeralMessageId from '@appManagers/utils/messageId/isEphemeralMessageId';
+import {isTempId} from '@appManagers/utils/messages/isTempId';
 import Chat from '@components/chat/chat';
 import {showPickUser3Popup} from '@components/popups/pickUser';
 import selectRequestPeers from '@components/popups/requestPeer';
@@ -44,9 +47,7 @@ export type KeyboardButtonHandler = {
 };
 
 export type ButtonTypeHandler = Omit<KeyboardButtonHandler, 'text' | 'bg'> & {
-  /** replaces the button's own label (a paid invoice shows its receipt) */
   text?: DocumentFragment | HTMLElement,
-  /** needs a message the host does not have: drawn, but inert */
   unavailable?: boolean
 };
 
@@ -55,12 +56,6 @@ function openUserProfile(peerId: PeerId) {
   hotReloadGuard.appSidebarRight.toggleSidebar(true);
 }
 
-/**
- * What a button of this type does. The bot keyboards and the buttons laid out inside a rich
- * message share it; they differ only in the label and the style drawn around it. `label` is the
- * button's text as a string, for the places that need one (a web view's title, the reply
- * keyboard's plain button that sends its text).
- */
 function getButtonTypeHandler({
   type,
   label,
@@ -90,10 +85,21 @@ function getButtonTypeHandler({
     return result;
   }
 
-  const peerId = chat?.peerId;
+  // * a message's buttons act on its own chat, which the chat it is shown in is not always: a search of a hashtag in every
+  // * chat shows the messages of many (a reply keyboard has no message: the chat's)
+  const peerId = message?.peerId ?? chat?.peerId;
   const messageMedia = message?.media;
   const messageMid = (replyMarkup as ReplyMarkup.replyKeyboardMarkup)?.mid || message?.mid;
   const botId = (replyMarkup as ReplyMarkup.replyKeyboardMarkup)?.fromId || message?.viaBotId || message?.fromId;
+  // * a message sent through an inline bot keeps its bubble when the server confirms it, only the bubble's mid changes
+  // * (bubbles' message_sent): a button built for the temporary message acts on the sent one, and on none while it is
+  // * not sent yet - the temporary id would reach the message before it, as tdesktop drops a press on a pending one
+  const getSentMessageMid = () => {
+    if(!isTempId(messageMid)) return messageMid;
+    const bubble = buttonEl && findUpClassName(buttonEl, 'bubble');
+    const mid = bubble && +bubble.dataset.mid;
+    return mid && !isTempId(mid) ? mid : undefined;
+  };
 
   switch(type._) {
     case 'inlineButtonTypeUrl': {
@@ -111,7 +117,7 @@ function getButtonTypeHandler({
         cancelEvent(e);
 
         let promise: Promise<PeerId>;
-        if(type.pFlags.same_peer) promise = Promise.resolve(peerId);
+        if(type.pFlags.same_peer) promise = managers.appPeersManager.getPeerMigratedTo(peerId).then((migratedTo) => migratedTo || peerId);
         else promise = managers.appInlineBotsManager.checkSwitchReturn(botId).then((peerId) => {
           if(peerId) {
             return peerId;
@@ -134,7 +140,7 @@ function getButtonTypeHandler({
         });
 
         promise.then(async(chosenPeerId) => {
-          const threadId = peerId === chosenPeerId ? chat.threadId : undefined;
+          const threadId = chosenPeerId === chat.peerId ? chat.threadId : undefined;
           await chat.appImManager.setInnerPeer({peerId: chosenPeerId, threadId});
           managers.appInlineBotsManager.switchInlineQuery(chosenPeerId, threadId, botId, type.query);
         });
@@ -164,10 +170,12 @@ function getButtonTypeHandler({
       const {url, button_id} = type;
 
       result.onClick = () => {
+        const mid = getSentMessageMid();
+        if(!mid) return;
         const toggle = toggleDisability([buttonEl], true);
         chat.appImManager.handleUrlAuth({
           peerId,
-          mid: messageMid,
+          mid,
           url,
           buttonId: button_id
         }).then(() => {
@@ -195,17 +203,16 @@ function getButtonTypeHandler({
       break;
     }
 
+    // Reply to the keyboard's message so a contact or location requested ephemerally goes back to that bot alone.
     case 'buttonTypeRequestPhone': {
       result.classNames.push('is-request-phone');
 
       result.onClick = () => {
-        chat.appImManager.requestPhone({peerId, threadId: chat.threadId});
+        chat.appImManager.requestPhone({peerId, threadId: chat.threadId, replyToMsgId: messageMid});
       };
       break;
     }
 
-    // Android's way: ask, then answer the keyboard's message with where we are. Desktop, having
-    // no location to give, only says it cannot share one — a browser can.
     case 'buttonTypeRequestGeoLocation': {
       result.onClick = () => {
         chat.appImManager.requestLocation({
@@ -217,7 +224,6 @@ function getButtonTypeHandler({
       break;
     }
 
-    // `quiz` both picks the kind of poll and locks it: the bot asked for exactly that one.
     case 'buttonTypeRequestPoll': {
       result.onClick = () => {
         chat.input.openPollCreation({quiz: type.quiz});
@@ -226,10 +232,15 @@ function getButtonTypeHandler({
     }
 
     case 'inlineButtonTypeCallback': {
-      result.onClick = () => {
-        rootScope.managers.appInlineBotsManager.callbackButtonClick(peerId, messageMid, type.data)
+      // * one question to the bot at a time: a press before it has answered the last one sends nothing, as tdesktop keeps
+      // * the button's request and drops presses meanwhile (api_bot.cpp SendBotCallbackData); a refusal frees it as an
+      // * answer does
+      result.onClick = wrapAsyncClickHandler(async() => {
+        const mid = getSentMessageMid();
+        if(!mid) return;
+        return rootScope.managers.appInlineBotsManager.callbackButtonClick(peerId, mid, type.data)
         .then((callbackAnswer) => {
-          if(typeof callbackAnswer.message === 'string' && callbackAnswer.message.length) {
+          if(typeof callbackAnswer?.message === 'string' && callbackAnswer.message.length) {
             if(callbackAnswer.pFlags.alert) {
               confirmationPopup({
                 description: wrapRichText(callbackAnswer.message, {noLinks: true}),
@@ -238,11 +249,11 @@ function getButtonTypeHandler({
             } else {
               toast(wrapRichText(callbackAnswer.message, {noLinks: true, noLinebreaks: true}));
             }
-          } else if(typeof callbackAnswer.url === 'string' && callbackAnswer.url.length) {
+          } else if(typeof callbackAnswer?.url === 'string' && callbackAnswer.url.length) {
             chat.appImManager.openUrl(callbackAnswer.url, true);
           }
-        });
-      };
+        }, noop);
+      });
 
       break;
     }
@@ -251,14 +262,10 @@ function getButtonTypeHandler({
       result.classNames.push('is-game');
 
       result.onClick = () => {
-        if(!message) return;
-        // Inline-sent game messages are not re-rendered after the server confirms.
-        // The bubble's data-mid is patched in place — re-read it so we use the
-        // server mid instead of the captured temp one.
-        const bubble = findUpClassName(buttonEl, 'bubble');
-        const currentMid = bubble && +bubble.dataset.mid;
-        const target = (currentMid && currentMid !== message.mid ?
-          chat.getMessageByPeer(message.peerId, currentMid) as Message.message :
+        const mid = message && getSentMessageMid();
+        if(!mid) return;
+        const target = (mid !== message.mid ?
+          chat.getMessageByPeer(message.peerId, mid) as Message.message :
           undefined) || message;
         chat.appImManager.playGame(target);
       };
@@ -289,7 +296,7 @@ function getButtonTypeHandler({
                     langPackKey: 'CreateBot.TooManyBotsCreated',
                     langPackArguments: [wrapFormattedDuration(formatDuration(createBotResult.waitTime))]
                   });
-                  return true; // Close it, wait time is long
+                  return true;
                 }
 
                 if(createBotResult.status === 'error') {
@@ -384,7 +391,8 @@ function getButtonTypeHandler({
             ...replyToKeyboard,
             peerId,
             threadId: chat.threadId,
-            text: label
+            text: label,
+            noMarkdown: true
           });
         };
       }
@@ -469,11 +477,6 @@ export function getKeyboardButtonHandler({
   };
 }
 
-/**
- * A button inside a rich message or a page. Its label is drawn by the page (it is rich text), so
- * only the action comes from here. `chat` and `message` are the message the page is shown in;
- * without them only the types that need no message work.
- */
 export function getRichPageButtonHandler({
   button,
   label,

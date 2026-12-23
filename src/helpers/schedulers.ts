@@ -1,40 +1,19 @@
-// * Jolly Cobra's schedulers
 import {NoneToVoidFunction} from '@types';
 
-/*
-export function throttleWithTickEnd<F extends AnyToVoidFunction>(fn: F) {
-  return throttleWith(onTickEnd, fn);
-}
-
-export function throttleWithNow<F extends AnyToVoidFunction>(fn: F) {
-  return throttleWith(runNow, fn);
-}
-
-export function onTickEnd(cb: NoneToVoidFunction) {
-  Promise.resolve().then(cb);
-}
-
-function runNow(fn: NoneToVoidFunction) {
-  fn();
-} */
-
-// iOS Safari pauses (and can outright drop) requestAnimationFrame while the tab
-// is backgrounded — e.g. the user switches to the Telegram app to scan the
-// login QR. Boot leans on rAF heavily (#main-columns fade-in, doubleRaf gating
-// large parts of startup), so a paused rAF leaves the page stuck blank over the
-// chat background. Race rAF against a timeout fallback: when the tab is visible
-// rAF fires first (unchanged behaviour); when it's paused/dropped the timeout
-// still runs the frame so boot completes.
+// iOS Safari pauses (and can drop) animation frames while the tab is in the background, e.g. while the user scans the
+// login QR in the Telegram app. Boot waits on these frames, so a dropped frame leaves the page blank. A timer stands in
+// for the frame when none comes.
 function scheduleFrame(callback: NoneToVoidFunction) {
   let done = false;
   const run = () => {
     if(done) return;
     done = true;
     clearTimeout(timer);
+    cancelFrame();
     callback();
   };
   const timer = setTimeout(run, 1000 / 60 * 3);
-  requestAnimationFrame(run);
+  const cancelFrame = appFrame(run);
 }
 
 /**
@@ -51,37 +30,88 @@ function runFastRafCallback(callback: NoneToVoidFunction) {
   }
 }
 
+/**
+ * The window the app is in (`setAppWindow`), whose frames the app's own are drawn in: a Document PiP window the app is in
+ * goes on drawing while the tab under it is hidden and draws none. `undefined` is the tab's own
+ */
+let framesWindow: Window;
+type AskedFrame = {callback: FrameRequestCallback, request?: {cancel?: () => void}};
+const askedFrames = new Set<AskedFrame>();
+
+export function windowFrame(win: Window, callback: FrameRequestCallback): () => void {
+  const id = win.requestAnimationFrame(callback);
+  return () => win.cancelAnimationFrame(id);
+}
+
+function requestFrame(asked: AskedFrame) {
+  const request: AskedFrame['request'] = asked.request = {};
+  request.cancel = windowFrame(framesWindow || window, (time) => {
+    if(asked.request !== request) return; // * asked of a window the app has left since, or called off
+    asked.request = undefined;
+    askedFrames.delete(asked);
+    asked.callback(time);
+  });
+}
+
+export function appFrame(callback: FrameRequestCallback): () => void {
+  const asked: AskedFrame = {callback};
+  askedFrames.add(asked);
+  requestFrame(asked);
+  return () => {
+    const {request} = asked;
+    if(!askedFrames.delete(asked)) return;
+    asked.request = undefined;
+    request.cancel?.();
+  };
+}
+
+export function setFramesWindow(win: Window) {
+  framesWindow = win === window ? undefined : win;
+  [...askedFrames].forEach((asked) => {
+    try {
+      asked.request?.cancel?.();
+    } catch{}
+    requestFrame(asked);
+  });
+}
+
+export function nodeWindow(node: Node) {
+  return (node?.isConnected && node.ownerDocument?.defaultView) || framesWindow || window;
+}
+
 let fastRafCallbacks: NoneToVoidFunction[] | undefined;
+function drawFastRaf() {
+  const currentCallbacks = fastRafCallbacks!;
+  fastRafCallbacks = undefined;
+  currentCallbacks.forEach(runFastRafCallback);
+}
+
 export function fastRaf(callback: NoneToVoidFunction) {
   if(!fastRafCallbacks) {
     fastRafCallbacks = [callback];
-
-    scheduleFrame(() => {
-      const currentCallbacks = fastRafCallbacks!;
-      fastRafCallbacks = undefined;
-      currentCallbacks.forEach(runFastRafCallback);
-    });
+    scheduleFrame(drawFastRaf);
   } else {
     fastRafCallbacks.push(callback);
   }
 }
 
 let fastRafConventionalCallbacks: NoneToVoidFunction[] | undefined, processing = false;
+function drawFastRafConventional() {
+  processing = true;
+  // same reasoning as above, plus a throw escaping here would leave the queue non-empty and
+  // `processing` stuck true, degrading every later call to synchronous execution for good
+  for(let i = 0; i < fastRafConventionalCallbacks.length; ++i) {
+    runFastRafCallback(fastRafConventionalCallbacks[i]);
+  }
+
+  fastRafConventionalCallbacks = undefined;
+  processing = false;
+}
+
 export function fastRafConventional(callback: NoneToVoidFunction) {
   if(!fastRafConventionalCallbacks) {
     fastRafConventionalCallbacks = [callback];
-
-    scheduleFrame(() => {
-      processing = true;
-      // same reasoning as above, plus a throw escaping here would leave the queue non-empty and
-      // `processing` stuck true, degrading every later call to synchronous execution for good
-      for(let i = 0; i < fastRafConventionalCallbacks.length; ++i) {
-        runFastRafCallback(fastRafConventionalCallbacks[i]);
-      }
-
-      fastRafConventionalCallbacks = undefined;
-      processing = false;
-    });
+    scheduleFrame(drawFastRafConventional);
   } else if(processing) {
     callback();
   } else {
@@ -109,12 +139,6 @@ export function doubleRaf() {
   });
 }
 
-/**
- * A frame of the window `node` stands in, and the way to call it off. The app's DOM moves into a Document PiP window and
- * back: a frame asked of the tab while that is in the background may never come
- */
 export function nodeFrame(node: Node, callback: FrameRequestCallback) {
-  const view = node.ownerDocument?.defaultView || window;
-  const id = view.requestAnimationFrame(callback);
-  return () => view.cancelAnimationFrame(id);
+  return windowFrame(nodeWindow(node), callback);
 }

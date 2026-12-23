@@ -59,13 +59,6 @@ export class PasswordInputHelpers {
       input.parentElement.insertBefore(stealthy.cloneNode(), input.nextSibling);
     }
 
-    /* if(IS_SAFARI && !IS_MOBILE_SAFARI) {
-      input.setAttribute('readonly', '');
-      input.addEventListener('focus', () => {
-        input.removeAttribute('readonly');
-      }, {once: true});
-    } */
-
     container.classList.add('input-field-password');
 
     if(options.hideToggle) {

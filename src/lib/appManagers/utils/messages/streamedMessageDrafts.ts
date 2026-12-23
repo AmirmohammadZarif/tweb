@@ -1,6 +1,7 @@
 import {RichMessage, TextWithEntities} from '@layer';
 import copy from '@helpers/object/copy';
 import deepEqual from '@helpers/object/deepEqual';
+import getCommonPrefixLength from '@helpers/string/commonPrefixLength';
 import {flattenRichMessageSummaryText} from '@lib/richMessage';
 
 export type StreamedMessageDraftContent =
@@ -19,22 +20,21 @@ export type StreamedMessageDraft = Readonly<{
   updatedAt: number,
   expiresAt: number,
   content: StreamedMessageDraftContent,
-  /** layer 229: the bot lets the reader stop this stream */
   canStop: boolean,
-  /** layer 229: what has been streamed so far survives the stop */
   keepOnStop: boolean
 }>;
 
 export type StreamedMessageDraftScope = Pick<StreamedMessageDraft, 'peerId' | 'threadId' | 'authorId'>;
 
-/** Stopping is offered per chat/topic, not per author — whatever is streaming there is stopped. */
 export type StreamedMessageStopScope = Pick<StreamedMessageDraft, 'peerId' | 'threadId'>;
 
 export type StreamedMessageDraftRemovalReason = 'superseded' | 'cancelled' | 'expired' | 'clear';
 
 export type StreamedMessageFinalCandidate = StreamedMessageDraftScope & {
   kind: StreamedMessageDraftContent['kind'],
-  matchText: string
+  matchText: string,
+  /** A private chat with the bot: its final text may rewrite the draft entirely, as Android adopts it there. Elsewhere it takes over only a draft it continues */
+  canRewrite?: boolean
 };
 
 type UpsertOptions = StreamedMessageDraftScope & {
@@ -237,7 +237,6 @@ export default class StreamedMessageDrafts {
     return true;
   }
 
-  /** The most recently updated stoppable draft of a chat/topic, the one a Stop press targets. */
   public findStoppable(scope: StreamedMessageStopScope) {
     let result: StreamedMessageDraft;
     for(const draft of this.drafts.values()) {
@@ -253,10 +252,6 @@ export default class StreamedMessageDrafts {
     return result;
   }
 
-  /**
-   * Applies the stop the bot acknowledged (or the one we just asked for). A draft that does not
-   * keep what it streamed is dropped; one that does stays, only no longer stoppable.
-   */
   public applyStop(
     options: Pick<StreamedMessageDraft, 'peerId' | 'threadId' | 'authorId' | 'randomId'>,
     expiresAt: number
@@ -281,8 +276,12 @@ export default class StreamedMessageDrafts {
     return {draft: updated, removed: false};
   }
 
-  public adopt(candidate: StreamedMessageFinalCandidate) {
-    const best = chooseStreamedMessageDraftForFinal(this.drafts.values(), candidate);
+  /**
+   * Without `fallback` only a draft the final continues is taken: a caller trying several scopes
+   * asks each of them that first, so one scope's newest draft cannot win over another's match.
+   */
+  public adopt(candidate: StreamedMessageFinalCandidate, fallback = true) {
+    const best = chooseStreamedMessageDraftForFinal(this.drafts.values(), candidate, fallback);
     if(!best) return;
 
     this.drafts.delete(best.key);
@@ -296,13 +295,14 @@ export default class StreamedMessageDrafts {
 
 export function chooseStreamedMessageDraftForFinal(
   drafts: Iterable<StreamedMessageDraft>,
-  candidate: StreamedMessageFinalCandidate
+  candidate: StreamedMessageFinalCandidate,
+  fallback = true
 ) {
   let bestSameKind: StreamedMessageDraft;
   let bestSameKindPrefix = 0;
   let bestOtherKind: StreamedMessageDraft;
   let bestOtherKindPrefix = 0;
-  let newestRich: StreamedMessageDraft;
+  let newestSameKind: StreamedMessageDraft;
 
   for(const draft of drafts) {
     if(!isSameScope(draft, candidate)) {
@@ -310,10 +310,10 @@ export function chooseStreamedMessageDraftForFinal(
     }
 
     if(
-      draft.content.kind === 'rich' &&
-      (!newestRich || draft.updatedAt > newestRich.updatedAt)
+      draft.content.kind === candidate.kind &&
+      (!newestSameKind || draft.updatedAt > newestSameKind.updatedAt)
     ) {
-      newestRich = draft;
+      newestSameKind = draft;
     }
 
     const prefix = getCommonPrefixLength(
@@ -341,23 +341,23 @@ export function chooseStreamedMessageDraftForFinal(
     }
   }
 
+  const best = bestSameKind || bestOtherKind;
+  if(best || !fallback) {
+    return best;
+  }
+
   // A rich message can contain only media and therefore have no flattened text.
   // Desktop adopts the newest rich draft in that case, and also uses it as the
   // final fallback when a rich stream rewrites all visible text at once.
-  return bestSameKind || bestOtherKind || (candidate.kind === 'rich' ? newestRich : undefined);
+  // A text final does that only where it may rewrite its draft (`canRewrite`);
+  // an empty one is media, which may well be unrelated to the stream.
+  return candidate.kind === 'rich' || candidate.canRewrite && candidate.matchText ?
+    newestSameKind :
+    undefined;
 }
 
 function isSameScope(a: StreamedMessageDraftScope, b: StreamedMessageDraftScope) {
   return a.peerId === b.peerId &&
     a.threadId === b.threadId &&
     a.authorId === b.authorId;
-}
-
-function getCommonPrefixLength(draftText: string, finalText: string) {
-  const length = Math.min(draftText.length, finalText.length);
-  let prefix = 0;
-  while(prefix < length && draftText[prefix] === finalText[prefix]) {
-    ++prefix;
-  }
-  return prefix;
 }

@@ -6,6 +6,7 @@ import mediaSizes, {ScreenSize} from '@helpers/mediaSizes';
 import rootScope, {BroadcastEvents} from '@lib/rootScope';
 import Button from '@components/button';
 import ButtonIcon from '@components/buttonIcon';
+import {replaceButtonIcon} from '@components/button';
 import ButtonMenuToggle from '@components/buttonMenuToggle';
 import createChatPinnedMessage, {ChatPinnedMessageController} from '@components/chat/pinnedMessage';
 import getPinnedMessagesKey from '@appManagers/utils/messages/getPinnedMessagesKey';
@@ -50,7 +51,7 @@ import {Middleware, MiddlewareHelper, getMiddleware} from '@helpers/middleware';
 import {setBadgeCount} from '@helpers/setBadgeContent';
 import createBadge from '@helpers/createBadge';
 import AppStatisticsTab from '@components/sidebarRight/tabs/statistics';
-import {ChatType} from './chatType';
+import {ChatType, isNonHistoryChatType} from './chatType';
 import {showRtmpStartStreamPopup} from '@components/rtmp/adminPopup';
 import showSendGiftPopup from '@components/popups/sendGift';
 import {openRemoveFeePopup} from '@components/chat/removeFee';
@@ -59,6 +60,9 @@ import pause from '@helpers/schedulers/pause';
 import getPeerId from '@appManagers/utils/peers/getPeerId';
 import namedPromises from '@helpers/namedPromises';
 import {createEffect, createRoot, on, untrack} from 'solid-js';
+import {getManagersSession} from '@lib/accounts/getCurrentAccount';
+import {agentNeedsKey, getAgentSelection} from '@components/chat/agent/agentOptions';
+import {AGENT_API_AVAILABLE} from '@components/chat/agent/agentChat';
 import SolidJSHotReloadGuardProvider, {hotReloadGuard} from '@lib/solidjs/hotReloadGuardProvider';
 import {setAppSettings} from '@stores/appSettings';
 import useIsCrmSuperAdmin, {useIsCrmReadOnly} from '@stores/crmRole';
@@ -90,6 +94,7 @@ export default class ChatTopbar {
   public container: HTMLDivElement;
   public floatingPlatesWrapper: HTMLDivElement;
   private btnBack: HTMLButtonElement;
+  private backIcon: Icon = 'left';
   private btnBackBadge: HTMLElement;
   private chatInfo: HTMLDivElement;
   private avatar: ReturnType<typeof avatarNew>;
@@ -108,7 +113,6 @@ export default class ChatTopbar {
   private btnMore: HTMLElement;
 
   private autoDeleteBtnMenuOptions: ButtonMenuItemOptionsVerifiable;
-  /** The chat's own Delete, whose text depends on what the chat is (Delete Group, Leave Channel…). */
   private deleteChatBtnMenuOptions: ButtonMenuItemOptionsVerifiable;
 
   public plates: TopbarPlates;
@@ -137,15 +141,10 @@ export default class ChatTopbar {
   }
 
   public construct() {
-    // this.chat.log.error('Topbar construction');
-
     this.container = document.createElement('div');
     this.container.classList.add('sidebar-header', 'topbar', 'hide');
     this.container.dataset.floating = '0';
 
-    // Preview mode swaps the back arrow for a close icon — the popup wires this up to its
-    // own hide() via `chat.onPreviewClose`, and the folder back-unread badge is irrelevant
-    // here (there's no folder navigation behind a floating preview).
     const backIcon = this.chat.isPreview ? 'close' : 'left';
     this.btnBack = ButtonIcon(`${backIcon} sidebar-close-button`, {noRipple: true, ariaLabel: 'Close'});
     if(!this.chat.isPreview) {
@@ -154,7 +153,6 @@ export default class ChatTopbar {
       this.btnBack.append(this.btnBackBadge);
     }
 
-    // * chat info section
     this.chatInfoContainer = document.createElement('div');
     this.chatInfoContainer.classList.add('chat-info-container');
 
@@ -190,7 +188,6 @@ export default class ChatTopbar {
     person.append(content);
     this.chatInfo.append(person);
 
-    // * chat utils section
     this.chatUtils = document.createElement('div');
     this.chatUtils.classList.add('chat-utils');
 
@@ -226,9 +223,6 @@ export default class ChatTopbar {
     }
 
     this.chatUtils.append(...[
-      // this.chatAudio ? this.chatAudio.divAndCaption.container : null,
-      // this.pinnedMessage ? this.pinnedMessage.pinnedMessageContainer.divAndCaption.container : null,
-      // btnJoin / btnMute / btnDirectMessages moved into the chat-input control plate (see input.ts).
       this.btnCrmCall,
       this.btnGroupCall,
       this.btnGroupCallMenu,
@@ -259,10 +253,6 @@ export default class ChatTopbar {
 
     this.plates.mount(this.floatingPlatesWrapper);
 
-    // * construction end
-
-    // * fix topbar overflow section
-
     this.listenerSetter.add(window)('resize', this.onResize);
     this.listenerSetter.add(mediaSizes)('changeScreen', this.onChangeScreen);
 
@@ -288,7 +278,6 @@ export default class ChatTopbar {
             return;
           }
 
-          // * a second click also cancels an opening that still waits for the profile
           this.appSidebarRight.toggleSidebar(!this.appSidebarRight.isShownOrOpening());
         } else {
           this.appSidebarRight.toggleSidebar(true);
@@ -397,7 +386,7 @@ export default class ChatTopbar {
     const isCallActive = !!(chat as MTChat.chat).pFlags?.call_active;
     const canManageCall = hasRights(chat, 'manage_call');
     if(type === 'nonadmin' && canManageCall && this.chat.isBroadcast) {
-      return false; // * hide live stream top button
+      return false;
     }
     const needActiveCall = !canManageCall;
     if(!isCallActive) {
@@ -921,7 +910,6 @@ export default class ChatTopbar {
 
         setAppSettings('logsDiffView', true);
 
-        // awaiting this doesn't help
         this.appSidebarRight.toggleSidebar(true, true);
 
         if(liteMode.isAvailable('animations')) await pause(100);
@@ -963,7 +951,6 @@ export default class ChatTopbar {
     }];
     this.deleteChatBtnMenuOptions = this.menuButtons[this.menuButtons.length - 1];
 
-    // the welcome messages section has one thing to offer: clearing them all (desktop's menu)
     this.menuButtons.forEach((button) => {
       const verify = button.verify;
       button.verify = () => this.chat.type !== ChatType.Welcome && (verify ? verify() : true);
@@ -1000,7 +987,6 @@ export default class ChatTopbar {
     addContact(this.peerId, this.appSidebarRight);
   }
 
-  /** Bot we manage — opens the same tab as the profile's edit button. */
   public editBot() {
     if(!this.appSidebarRight.isTabExists(hotReloadGuard.tabs.AppEditBotTab)) {
       this.appSidebarRight.createTab(hotReloadGuard.tabs.AppEditBotTab).open(this.peerId);
@@ -1066,10 +1052,6 @@ export default class ChatTopbar {
     });
   })
 
-  /**
-   * The welcome section's menu holds one action, "Delete All": the button is there while there is
-   * something to delete. `load` asks the server on opening (shared with the list's own request).
-   */
   private async updateWelcomeMoreButton(load?: boolean) {
     const {peerId, btnMore} = this;
     if(this.chat.type !== ChatType.Welcome || !btnMore) return;
@@ -1137,8 +1119,6 @@ export default class ChatTopbar {
       const size = folder.unreadUnmutedPeerIds.size;
       // * it is shown on handhelds only (`.back-unread-badge`): elsewhere a roll is for nobody
       setBadgeCount(this.btnBackBadge, size, formatNumber(size, 1), mediaSizes.isMobile);
-      // this.btnBack.classList.remove('tgico-left', 'tgico-previous');
-      // this.btnBack.classList.add(size ? 'tgico-previous' : 'tgico-left');
     });
 
     this.listenerSetter.add(rootScope)('chat_update', (chatId) => {
@@ -1203,7 +1183,7 @@ export default class ChatTopbar {
     });
 
     this.listenerSetter.add(rootScope)('right_sidebar_toggle', () => {
-      this.setFloating(); // * to calculate sponsored height
+      this.setFloating();
     });
 
     this.chat.addEventListener('setPeer', (mid, isTopMessage) => {
@@ -1293,7 +1273,6 @@ export default class ChatTopbar {
   };
 
   private onMuteClick = () => {
-    // * the topic's, as the menu item's own check and Unmute read it
     showMutePopup(this.peerId, this.chat.threadId);
   };
 
@@ -1310,7 +1289,6 @@ export default class ChatTopbar {
   };
 
   public destroy() {
-    // this.chat.log.error('Topbar destroying');
     this.listenerSetter.removeAll();
 
     this.status?.destroy();
@@ -1339,15 +1317,6 @@ export default class ChatTopbar {
   }
 
   private pinnedMessageSetupForKey: string | undefined;
-  /**
-   * Plate swap deferred from `setupPinnedMessageForPeer` until the
-   * bubbles-mount moment inside `bubbles.setPeer`. `kind='install'`
-   * carries a detached new plate and (optionally) a `prepareInitialPromise`
-   * that resolves once the new plate's content is rendered — awaited in
-   * `finishPeerChange`'s `Promise.all`, so by the time
-   * `revealPreparedPinnedMessage` runs the plate and bubbles paint together. `kind='destroy'` means the new peer has no plate,
-   * but the old one must stay visible until bubbles swap.
-   */
   private pendingPinnedSetup:
     | {kind: 'install', newPlate: ChatPinnedMessageController, prepareInitialPromise?: Promise<void>}
     | {kind: 'destroy'}
@@ -1383,7 +1352,6 @@ export default class ChatTopbar {
     }
     this.pinnedMessageSetupForKey = setupKey;
 
-    // Drop an orphaned pending plate from an even earlier peer change.
     if(this.pendingPinnedSetup?.kind === 'install') {
       this.pendingPinnedSetup.newPlate.destroy();
     }
@@ -1429,13 +1397,6 @@ export default class ChatTopbar {
     return prepareInitialPromise;
   }
 
-  /**
-   * Apply the deferred plate change synchronously. Called from the
-   * `finishPeerChange` sync callback, *after* `Promise.all(promises)`
-   * already awaited `prepareInitialPromise` — so the new plate's content
-   * is in the DOM by now. The install + reveal lands in the same task as
-   * the surrounding bubbles work, painting together.
-   */
   public revealPreparedPinnedMessage() {
     const pending = this.pendingPinnedSetup;
     if(!pending) {
@@ -1462,7 +1423,8 @@ export default class ChatTopbar {
 
     let newAvatar: ChatTopbar['avatar'], newAvatarMiddlewareHelper: ChatTopbar['avatarMiddlewareHelper'];
     const isSaved = this.chat.type === ChatType.Saved;
-    const needArrowBack = this.chat.type === ChatType.Search;
+    const {fromNews} = this.chat;
+    const needArrowBack = this.chat.type === ChatType.Search || fromNews;
     if([ChatType.Chat, ChatType.Static, ChatType.Logs].includes(this.chat.type) || isSaved) {
       const usePeerId = monoforumThreadId ||(isSaved ? threadId : peerId);
       const useThreadId = isSaved ? undefined : threadId;
@@ -1495,7 +1457,6 @@ export default class ChatTopbar {
     this.status?.destroy();
     const status = this.status = this.createStatus();
 
-    // * all at once: the auto-delete period is not awaited on its own before the rest starts
     const promises = [
       newAvatar?.readyThumbPromise,
       this.setTitleManual(),
@@ -1523,7 +1484,7 @@ export default class ChatTopbar {
     }
 
     return () => {
-      const canHaveSomeButtons = !(this.chat.type === ChatType.Pinned || this.chat.type === ChatType.Scheduled || this.chat.type === ChatType.Welcome || this.chat.type === ChatType.Static || this.chat.type === ChatType.Logs);
+      const canHaveSomeButtons = !(this.chat.type === ChatType.Pinned || isNonHistoryChatType(this.chat.type));
       const canHaveSearch = canHaveSomeButtons || this.chat.type === ChatType.Logs;
 
       if(this.btnSearch) {
@@ -1618,6 +1579,7 @@ export default class ChatTopbar {
       });
 
       this.container.classList.toggle('show-back-button', needArrowBack);
+      this.setBackIcon(fromNews ? 'close' : 'left');
     };
   }
 
@@ -1634,6 +1596,15 @@ export default class ChatTopbar {
     this.crmTicketBadge.textContent = status;
     this.crmTicketBadge.dataset.status = status;
     this.crmTicketBadge.classList.remove('hide');
+  }
+
+  private setBackIcon(icon: Icon) {
+    if(this.chat.isPreview || this.backIcon === icon) {
+      return;
+    }
+
+    this.backIcon = icon;
+    replaceButtonIcon(this.btnBack, icon);
   }
 
   public async setTitleManual(count?: number) {
@@ -1660,9 +1631,8 @@ export default class ChatTopbar {
           if(!middleware()) return;
           this.setTitle(count);
 
-          // ! костыль х2, это нужно делать в другом месте
           if(!count) {
-            this.chat.appImManager.setPeer(); // * close tab
+            this.chat.appImManager.setPeer();
 
             // ! костыль, это скроет закреплённые сообщения сразу, вместо того, чтобы ждать пока анимация перехода закончится
             const originalChat = this.chat.appImManager.chat;
@@ -1683,11 +1653,7 @@ export default class ChatTopbar {
         minusFirst: this.chat.isForum
       });
       if(count === undefined && middleware()) {
-        const historyStorage = this.chat.getHistoryStorage();
-        el.compareAndUpdate(typeof(historyStorage.count) !== 'number' ?
-          {key: 'Loading', args: undefined} :
-          {args: [historyStorage.count - (this.chat.isForum ? 1 : 0)]}
-        );
+        this.setMessagesCount(el, 'Chat.Title.Comments', this.chat.getHistoryStorage().count, this.chat.isForum);
       }
 
       titleEl = el.element;
@@ -1703,7 +1669,6 @@ export default class ChatTopbar {
           wrapOptions: {middleware},
           meAsNotes: this.chat.type === ChatType.Saved
         })
-        // generateTitleIcons(peerId)
       ]);
     }
 
@@ -1721,9 +1686,6 @@ export default class ChatTopbar {
       }
 
       replaceContent(this.title, titleEl);
-      // if(icons) {
-      //   this.title.append(...icons);
-      // }
     };
   }
 
@@ -1771,6 +1733,13 @@ export default class ChatTopbar {
     this.chat.updatePinnedFloatingHeight(reservedFloatingHeight);
   };
 
+  private setMessagesCount(el: I18n.IntlElement, key: LangPackKey, count: number | null, minusFirst?: boolean) {
+    el.compareAndUpdate(typeof(count) !== 'number' ?
+      {key: 'Loading', args: undefined} :
+      {key, args: [count - (minusFirst ? 1 : 0)]}
+    );
+  }
+
   private messagesCounter({
     middleware,
     key,
@@ -1794,9 +1763,7 @@ export default class ChatTopbar {
 
       createEffect(on(
         () => [this.chat.historyStorage.count, this.chat.historyStorage.wasFetched] as const,
-        ([count]) => {
-          el.compareAndUpdate({key, args: [count - (minusFirst ? 1 : 0)]});
-        },
+        ([count]) => this.setMessagesCount(el, key, count, minusFirst),
         {defer: displayLoading ? !this.chat.historyStorage.wasFetched : true}
       ));
     });
@@ -1809,6 +1776,11 @@ export default class ChatTopbar {
     const middlewareHelper = getMiddleware();
     const middleware = middlewareHelper.get();
     const listenerSetter = new ListenerSetter();
+    const listenPeerTypings = (peerId: PeerId) => listenerSetter.add(rootScope)('peer_typings', ({peerId: _peerId}) => {
+      if(peerId === _peerId) {
+        setAuto();
+      }
+    });
 
     let prepare: (needClear: boolean) => Promise<() => void>;
     if(this.chat.type === ChatType.Saved || this.peerId === rootScope.myId) {
@@ -1889,14 +1861,29 @@ export default class ChatTopbar {
 
         return () => replaceContent(this.subtitle, el.element);
       };
+    } else if(this.chat.isAgent && AGENT_API_AVAILABLE) {
+      const peerId = this.peerId;
+      const account = getManagersSession(this.managers).accountNumber;
+      const modelTitle = () => agentNeedsKey(peerId, account) ? '' : getAgentSelection(peerId, account).model.fullTitle;
+
+      listenPeerTypings(peerId);
+
+      createRoot((dispose) => {
+        middleware.onDestroy(dispose);
+        createEffect(on(modelTitle, () => setAuto(), {defer: true}));
+      });
+
+      prepare = async() => {
+        const typingEl = await this.chat.appImManager.getPeerTyping(peerId);
+        const title = modelTitle();
+        const content = typingEl || (title ? document.createTextNode(title) : i18n('Bot'));
+
+        return () => replaceContent(this.subtitle, content);
+      };
     } else {
       const peerId = this.peerId;
 
-      listenerSetter.add(rootScope)('peer_typings', ({peerId: _peerId}) => {
-        if(peerId === _peerId) {
-          setAuto();
-        }
-      });
+      listenPeerTypings(peerId);
 
       listenerSetter.add(rootScope)('user_update', (userId) => {
         if(peerId === userId.toPeerId()) {
@@ -1961,5 +1948,4 @@ export default class ChatTopbar {
   }
 }
 
-// a method edited here takes effect on the open chats' top bars, without a reload (see @helpers/hotRegistry)
 if(import.meta.hot) import.meta.hot.accept();

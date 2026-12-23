@@ -5,6 +5,7 @@ import type {AppInstance} from '@lib/singleInstance';
 import type {UserAuth} from '@appManagers/constants';
 import LocalStorageController from '@lib/localStorage';
 import {StoredAccountSessionData} from '@lib/accounts/types';
+import {DC_IDS, SIGN_IN_KEYS} from '@lib/accounts/constants';
 
 
 type StorageValues = {
@@ -33,7 +34,6 @@ type StorageValues = {
   // each active session.
   agent_name?: string,
 
-  // auth options
   number_of_accounts?: number, // When the storage is encrypted
   previous_account?: number, // only for back button when logging in to another account
   current_account?: number, // 1 if not set
@@ -65,18 +65,13 @@ type DeprecatedStorageValues = {
   dc4_hash: string, // WebA only
   dc5_hash: string, // WebA only
 
-  auth_key_fingerprint: string // = dc${App.baseDcId}_auth_key.slice(0, 8)
+  auth_key_fingerprint: string
 };
 
-const sessionStorage = new LocalStorageController<StorageValues & DeprecatedStorageValues>([
-  'account1',
-  'account2',
-  'account3',
-  'account4',
-  'auth_key_fingerprint',
-  'user_auth',
-  'dc'
-]);
+const sessionStorage = new LocalStorageController<StorageValues & DeprecatedStorageValues>([...SIGN_IN_KEYS], (value) => {
+  const account = value as Partial<StoredAccountSessionData>;
+  return typeof(account) === 'object' && account ? DC_IDS.map((dcId) => account[`dc${dcId}_auth_key`]).filter(Boolean) : [];
+});
 
 MOUNT_CLASS_TO.appStorage = sessionStorage;
 export default sessionStorage;

@@ -31,6 +31,8 @@ beforeAll(async() => {
   AppMessagesManager = (await import('@appManagers/appMessagesManager')).AppMessagesManager;
   apiManagerProxy = (await import('@lib/apiManagerProxy')).default;
   (await import('@lib/rootScope')).default.myId = MY_ID;
+  // * the user is at the window: jsdom's document never has the focus, so the chat would wait for it
+  (await import('@helpers/idleController')).default.isIdle = false;
 }, LOAD_CHAT_BUBBLES_TIMEOUT);
 
 afterEach(() => {
@@ -78,7 +80,6 @@ const see = (harness: any, mid: number) => {
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
-// * what a read tells a sender the bar offers to report is the server's to decide, so the chat reads as any other
 describe('reads in the chat of a user the bar may offer to report', () => {
   test.each([
     {name: 'while it offers to', peerSettings: SUSPICIOUS},
@@ -104,7 +105,6 @@ describe('the settings of a sender who is not a contact', () => {
     expect(harness.managers.appProfileManager.getPeerSettings).toHaveBeenCalledWith(USER_ID);
     expect(harness.handleMessageLinkPolicyChange).toHaveBeenCalledWith(false, true);
 
-    // * nothing is asked with the settings at hand, nor for a contact
     const known = createHarness(USER_ID, SUSPICIOUS);
     known.harness.requestMissingPeerSettings(USER_ID);
     expect(known.harness.managers.appProfileManager.getPeerSettings).not.toHaveBeenCalled();
@@ -119,7 +119,6 @@ describe('the settings of a sender who is not a contact', () => {
 describe('a message sent to a suspicious user', () => {
   function createProfileManager(peerSettings: {[peerId: PeerId]: PeerSettings} = {}) {
     const processLocalUpdate = vi.fn();
-    // * one getPeerSettings request on the way, answered by `answer`
     let answer: (settings: PeerSettings) => void;
     const manager = Object.assign(Object.create(AppProfileManager.prototype), {
       peerSettings,
@@ -161,7 +160,6 @@ describe('a message sent to a suspicious user', () => {
     expect((await promise).pFlags).toEqual({add_contact: true});
     expect(manager.peerSettingsLoading.size).toBe(0);
 
-    // * without a send they stay as they came
     const next = createProfileManager();
     const nextPromise = next.manager.getPeerSettings(USER_ID);
     next.answer(structuredClone(SUSPICIOUS));
@@ -193,9 +191,7 @@ describe('a message sent to a suspicious user', () => {
       return message.id;
     };
 
-    // * what the server's answer to the send runs
     const confirm = (tempId: number) => manager.takeTempFinalizeCallbacks(peerId, tempId)?.endSuspiciousPeer?.callback({});
-    // * the waits kept for a send of the chat
     const waits = (tempId: number) => manager.tempFinalizeCallbacks[makeFullMid(peerId, tempId)];
 
     return {manager, appProfileManager, endSuspiciousPeer, send, confirm, waits};

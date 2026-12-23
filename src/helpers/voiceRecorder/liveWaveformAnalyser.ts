@@ -1,10 +1,6 @@
-// Live amplitude tap used by the recording UI to draw the in-progress waveform.
-// Independent of VoiceWaveformAnalyser (which produces the 63-byte payload sent
-// with the message): this one emits a steady stream of unprocessed peaks at a
-// fixed window, so the UI can scroll bars without the iOS-style log compression
-// the message waveform applies.
+import getSamplesPeak from '@helpers/voiceRecorder/samplesPeak';
 
-const BUFFER_LENGTH = 2048; // ~43ms at 48kHz
+const BUFFER_LENGTH = 2048;
 
 function connectSilentSink(context: BaseAudioContext, node: AudioNode) {
   const sink = context.createGain();
@@ -49,12 +45,7 @@ export default class LiveWaveformAnalyser {
   };
 
   private emitPeak(channel: Float32Array) {
-    let peak = 0;
-    for(let i = 0; i < channel.length; ++i) {
-      const v = Math.abs(channel[i]);
-      if(v > peak) peak = v;
-    }
-    this.onpeak(peak);
+    this.onpeak(getSamplesPeak(channel));
   }
 
   public destroy() {

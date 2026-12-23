@@ -1,32 +1,16 @@
 import {describe, expect, it} from 'vitest';
 import '@helpers/peerIdPolyfill';
-import {AppMessagesManager} from '@appManagers/appMessagesManager';
 import type {InputReplyTo, RichText} from '@layer';
 import {draftMessage} from '@/tests/helpers/drafts';
 import {makeDraftSyncManager} from '@/tests/helpers/draftSync';
+import {makeReplyInputManager} from '@/tests/helpers/replyInput';
 
-// * what a reply with a quote asks the server for: a rich quote goes by itself (Telegram for iOS' ReplyQuoteApiTests,
-// * Android's createReplyInput, tdesktop's data_histories) — with a text beside it the server rejects it
 const PEER_ID = (777 as ChatId).toPeerId(true);
-
-function makeManager() {
-  const manager = new AppMessagesManager();
-  Object.assign(manager as any, {
-    appPeersManager: {
-      canManageDirectMessages: () => false,
-      getInputPeerById: () => ({_: 'inputPeerChannel', channel_id: 777, access_hash: '1'})
-    },
-    getMessageByPeer: (): undefined => undefined,
-    isEphemeralMessage: () => false,
-    isEphemeralMessageId: () => false
-  });
-  return manager;
-}
 
 describe('a reply\'s quote asked for', () => {
   it('sends a rich quote as its fragments and where it starts, and no text', () => {
     const rich: RichText[] = [{_: 'textPlain', text: 'part'}];
-    const replyTo = makeManager().getInputReplyTo({
+    const replyTo = makeReplyInputManager().getInputReplyTo({
       peerId: PEER_ID,
       replyToMsgId: 10,
       replyToQuote: {text: 'part', entities: [], offset: 5, rich}
@@ -38,7 +22,7 @@ describe('a reply\'s quote asked for', () => {
   });
 
   it('sends a quote of a text as its text', () => {
-    const replyTo = makeManager().getInputReplyTo({
+    const replyTo = makeReplyInputManager().getInputReplyTo({
       peerId: PEER_ID,
       replyToMsgId: 10,
       replyToQuote: {text: 'part', offset: 5}
@@ -49,16 +33,9 @@ describe('a reply\'s quote asked for', () => {
   });
 });
 
-// * the server's copy of a draft keeps its reply's quote, as tdesktop's and iOS' drafts do: another device, or this one
-// * after a reload, opens the reply with it
 describe('a draft\'s reply\'s quote', () => {
   async function saveDraft(replyTo: InputReplyTo.inputReplyToMessage) {
-    const {manager, invokeApi} = makeDraftSyncManager({
-      appMessagesManager: {
-        getMessageByPeer: (): undefined => undefined,
-        isEphemeralMessage: () => false
-      }
-    });
+    const {manager, invokeApi} = makeDraftSyncManager();
 
     await manager.syncDraft({peerId: PEER_ID, localDraft: draftMessage({message: 'answer', reply_to: replyTo})});
     const [method, params] = invokeApi.mock.calls[0];

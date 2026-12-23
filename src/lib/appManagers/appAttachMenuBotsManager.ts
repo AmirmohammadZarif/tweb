@@ -12,7 +12,6 @@ const BOTS_SUPPORTED = true;
 export type RequestWebViewOptions = MessageSendingParams & {
   botId: BotId,
   peerId: PeerId,
-  // platform: string,
   startParam?: string,
   fromBotMenu?: boolean,
   fromAttachMenu?: boolean,
@@ -139,7 +138,7 @@ export default class AppAttachMenuBotsManager extends AppManager {
       throw makeError('BOT_INVALID');
     }
 
-    // * `||`, not `??`: asked to overwrite, the left side is `false`, which `??` would hand back instead of asking
+    // `||`, not `??`: asked to overwrite, the left side is `false`, which `??` would hand back instead of asking
     return (!overwrite && this.getAttachMenuBotCached(botId)) || this.apiManager.invokeApiSingleProcess({
       method: 'messages.getAttachMenuBot',
       params: {
@@ -162,7 +161,6 @@ export default class AppAttachMenuBotsManager extends AppManager {
       fromSwitchWebView,
       fromSideMenu,
       themeParams = this.apiManager.getThemeParams(),
-      // platform,
       silent,
       sendAsPeerId,
       startParam,
@@ -232,10 +230,20 @@ export default class AppAttachMenuBotsManager extends AppManager {
         bot: this.appUsersManager.getUserInput(botId),
         silent,
         url,
-        reply_to: this.appMessagesManager.getInputReplyTo(options),
+        reply_to: this.getWebViewReplyTo(options),
         from_bot_menu: fromBotMenu,
         send_as: sendAsPeerId ? this.appPeersManager.getInputPeerById(sendAsPeerId) : undefined
       }
+    });
+  }
+
+  // an app opened in a forum topic or a comments thread answers into it, as a message sent there goes (checkSendOptions):
+  // with no message to reply to, the thread's root is what reply_to points at. A saved dialog's thread is a peer, no
+  // message: an app opened there answers into Saved Messages as it is
+  private getWebViewReplyTo(options: MessageSendingParams) {
+    return this.appMessagesManager.getInputReplyTo({
+      ...options,
+      replyToMsgId: this.appMessagesManager.getThreadReplyToMsgId(options)
     });
   }
 
@@ -251,7 +259,7 @@ export default class AppAttachMenuBotsManager extends AppManager {
         bot: this.appUsersManager.getUserInput(options.botId),
         query_id: options.queryId,
         silent: options.silent,
-        reply_to: this.appMessagesManager.getInputReplyTo(options),
+        reply_to: this.getWebViewReplyTo(options),
         send_as: options.sendAsPeerId ? this.appPeersManager.getInputPeerById(options.sendAsPeerId) : undefined
       }
     });
@@ -264,11 +272,7 @@ export default class AppAttachMenuBotsManager extends AppManager {
         bot: this.appUsersManager.getUserInput(botId),
         enabled,
         write_allowed: writeAllowed
-      }/* ,
-      processResult: (result) => {
-        return result;
-        // this.apiUpdatesManager.processLocalUpdate({_: 'updateAttachMenuBots'});
-      } */
+      }
     });
   }
 

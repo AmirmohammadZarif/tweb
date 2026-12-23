@@ -75,7 +75,6 @@ export type SWToggleUsingPasscodePayload = {
 };
 
 export default class ServiceMessagePort<Master extends boolean = false> extends SuperMessagePort<{
-  // from main thread to service worker
   environment: (environment: ReturnType<typeof getEnvironment>) => void,
   notificationsClear: () => void,
   toggleStorages: (payload: {enabled: boolean, clearWrite: boolean}) => void,
@@ -84,7 +83,6 @@ export default class ServiceMessagePort<Master extends boolean = false> extends 
   shownNotification: (payload: string) => void,
   leaveRtmpCall: (payload: [Long, boolean]) => void,
   toggleStreamInUse: (payload: {url: string, inUse: boolean, accountNumber: ActiveAccountNumber}) => void,
-  // * the account the tab shows - on every hello, and whenever it switches in place
   tabAccount: (payload: ActiveAccountNumber, source: MessageEventSource) => void,
   toggleCacheStorage: (value: boolean) => void,
   resetEncryptableCacheStorages: () => void,
@@ -94,20 +92,16 @@ export default class ServiceMessagePort<Master extends boolean = false> extends 
   disableCacheStoragesByNames: (names: CacheStorageDbName[]) => void,
   enableCacheStoragesByNames: (names: CacheStorageDbName[]) => void,
   resetOpenCacheStoragesByNames: (names: CacheStorageDbName[]) => void,
-  // Debug log buffer (see @lib/debug/logsBuffer): the main thread pulls the
-  // SW's ring buffer on export and propagates the enabled flag (the SW's
-  // location.search has no ?debug=1).
+  // the main thread pulls the SW's ring buffer on export and propagates the enabled flag (the SW's location.search has no ?debug=1)
   getLogs: (payload: void) => LogEntry[],
   setLogBufferEnabled: (enabled: boolean) => void,
   clearLogs: (payload: void) => void
 
-  // from mtproto worker
-  download: (payload: ServiceDownloadTaskPayload) => void,
+  download: (payload: ServiceDownloadTaskPayload, source: MessageEventSource) => void,
   downloadChunk: (payload: {id: ServiceDownloadTaskPayload['id'], chunk: Uint8Array}) => void
   downloadFinalize: (payload: ServiceDownloadTaskPayload['id']) => void,
   downloadCancel: (payload: ServiceDownloadTaskPayload['id']) => void,
 }, {
-  // to main thread
   pushClick: (payload: PushNotificationObject) => void,
   hello: (payload: void, source: MessageEventSource) => void,
   share: (payload: ShareData) => void,
@@ -120,7 +114,6 @@ export default class ServiceMessagePort<Master extends boolean = false> extends 
   // no `window`, so the Sentry browser SDK's global handlers can never see it.
   swError: (payload: ServiceErrorPayload) => void,
 
-  // to mtproto worker
   requestFilePart: (payload: ServiceRequestFilePartTaskPayload) => MaybePromise<MyUploadFile>,
   cancelFilePartRequests: (payload: {docId: DocId, accountNumber: ActiveAccountNumber}) => void,
   requestRtmpState: (payload: {call: InputGroupCall.inputGroupCall, accountNumber: ActiveAccountNumber}) => MaybePromise<GroupCallRtmpState>,
@@ -135,4 +128,25 @@ export default class ServiceMessagePort<Master extends boolean = false> extends 
 
     MOUNT_CLASS_TO && (MOUNT_CLASS_TO.serviceMessagePort = this);
   }
+}
+
+type ServicePort = ServiceMessagePort<true>;
+
+/** The answer is waited for only while a service worker is attached: the port exists before one is behind it and stays without one when registration fails. Told meanwhile, a service worker gets it once it attaches, in order. */
+export function tellServiceWorker<T extends Parameters<ServicePort['invokeVoid']>[0]>(
+  port: ServicePort | undefined,
+  isAttached: boolean,
+  type: T,
+  payload: Parameters<ServicePort['invokeVoid']>[1]
+): Promise<unknown> {
+  if(!port) {
+    return Promise.resolve();
+  }
+
+  if(isAttached) {
+    return port.invoke(type, payload as any);
+  }
+
+  port.invokeVoid(type, payload as any);
+  return Promise.resolve();
 }
