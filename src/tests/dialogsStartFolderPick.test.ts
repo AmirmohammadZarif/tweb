@@ -2,7 +2,7 @@ import canOpenFolder from '@lib/canOpenFolder';
 import {loadChatBubbles, LOAD_CHAT_BUBBLES_TIMEOUT} from '@/tests/helpers/chatBubbles';
 import deferredPromise from '@helpers/cancellablePromise';
 import {getMiddleware} from '@helpers/middleware';
-import {FOLDER_ID_ALL, FOLDER_ID_ARCHIVE} from '@appManagers/constants';
+import {FOLDER_ID_ALL, FOLDER_ID_ARCHIVE, FOLDER_ID_CRM_OPEN_TICKETS} from '@appManagers/constants';
 import {LIST_HELD_CLASS} from '@lib/bootSnapshot/pageMarks';
 import makeDialogFilter from '@/tests/helpers/dialogFilter';
 import pause from '@helpers/schedulers/pause';
@@ -414,8 +414,9 @@ describe('the start again, with the first folder\'s tab marked already', () => {
   test('the next pick leaves one list seen', async() => {
     const tabs = document.createElement('div');
     const content = document.createElement('div');
-    const [allTab, customTab] = [0, 1].map(() => tabs.appendChild(document.createElement('div')));
-    const [allList, customList] = [0, 1].map(() => content.appendChild(document.createElement('div')));
+    // the support fork's Open Tickets folder stands right after All, so the custom folder is the third tab
+    const [allTab, , customTab] = [0, 1, 2].map(() => tabs.appendChild(document.createElement('div')));
+    const [allList, crmList, customList] = [0, 1, 2].map(() => content.appendChild(document.createElement('div')));
     const xd = () => ({clear: vi.fn(), placeholderUntilShown: vi.fn()});
     const manager: any = Object.assign(Object.create(AppDialogsManager.prototype), {
       managers: {
@@ -424,8 +425,12 @@ describe('the start again, with the first folder\'s tab marked already', () => {
         appMessagesManager: {fillConversations: vi.fn()}
       },
       filterId: FOLDER_ID_ALL,
-      xds: {[FOLDER_ID_ALL]: xd(), [CUSTOM_FOLDER_ID]: xd()},
-      filtersRendered: {[FOLDER_ID_ALL]: {container: allList}, [CUSTOM_FOLDER_ID]: {container: customList}},
+      xds: {[FOLDER_ID_ALL]: xd(), [FOLDER_ID_CRM_OPEN_TICKETS]: xd(), [CUSTOM_FOLDER_ID]: xd()},
+      filtersRendered: {
+        [FOLDER_ID_ALL]: {container: allList},
+        [FOLDER_ID_CRM_OPEN_TICKETS]: {container: crmList},
+        [CUSTOM_FOLDER_ID]: {container: customList}
+      },
       folders: {container: content, menu: tabs},
       filtersNavigationItem: {},
       stateMiddlewareHelper: getMiddleware(),
@@ -456,7 +461,7 @@ describe('the start again, with the first folder\'s tab marked already', () => {
     expect(allTab.classList.contains('active')).toBe(true);
     expect(slider.getFrom()).toBe(allList);
 
-    slider(1, false);
+    slider(2, false);
     await pause(0);
     expect(manager.filterId).toBe(CUSTOM_FOLDER_ID);
     expect(customTab.classList.contains('active')).toBe(true);

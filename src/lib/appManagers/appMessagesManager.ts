@@ -11640,10 +11640,6 @@ export class AppMessagesManager extends AppManager {
     let foundAffected = false;
 
     const historyStorage = this.getHistoryStorage(peerId, threadId || monoforumThreadId);
-    const currentReadMaxId = isOut ? historyStorage.readOutboxMaxId : historyStorage.readMaxId;
-    // A delayed update must not undo a newer local/server read or resurrect its
-    // unread count. Equal cursors may still carry authoritative count corrections.
-    if(maxId < (currentReadMaxId || 0)) return;
 
     // * a read is never undone: an update that reads less than the chat is read already (an echo overtaken by a later read, another client's late read) takes the unread flag off but leaves cursors and counters (tdesktop applyInboxReadUpdate). A thread's cursor is its storage's; the cursors of a non-forum group also move by a read of one of its threads
     const ownDialog = (!threadId && !monoforumThreadId) || (foundDialog && isForumTopic(foundDialog)) ? foundDialog : undefined;

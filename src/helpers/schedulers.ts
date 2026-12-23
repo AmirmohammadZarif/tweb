@@ -5,15 +5,17 @@ import {NoneToVoidFunction} from '@types';
 // for the frame when none comes.
 function scheduleFrame(callback: NoneToVoidFunction) {
   let done = false;
+  // appFrame may run `run` before it returns, while there is nothing to cancel yet
+  const frame: {cancel?: () => void} = {};
   const run = () => {
     if(done) return;
     done = true;
     clearTimeout(timer);
-    cancelFrame();
+    frame.cancel?.();
     callback();
   };
   const timer = setTimeout(run, 1000 / 60 * 3);
-  const cancelFrame = appFrame(run);
+  frame.cancel = appFrame(run);
 }
 
 /**

@@ -20,8 +20,12 @@ export type StoredFolder = {
 
 async function getNotificationCountForFilter(filterId: number, managers: ReadingManagers) {
   if(filterId === FOLDER_ID_CRM_OPEN_TICKETS) {
-    const peerIds = await managers.appCrmManager.getOpenTicketPeerIds();
-    return {count: peerIds.length, muted: false};
+    // the CRM's folder is made with the others in one batch: a failure here must not take every folder's tab with it
+    let count = 0;
+    try {
+      count = (await managers.appCrmManager.getOpenTicketPeerIds()).length;
+    } catch{}
+    return {count, muted: false};
   }
 
   const {

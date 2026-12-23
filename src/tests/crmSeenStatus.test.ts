@@ -163,28 +163,6 @@ describe('shared-session viewer cache', () => {
 });
 
 
-describe('read update ordering', () => {
-  it.each(['updateReadHistoryInbox', 'updateReadHistoryOutbox'])(
-    'ignores a stale %s without moving the cursor or unread count backward', async(type) => {
-      const {AppMessagesManager} = await import('@appManagers/appMessagesManager');
-      const storage = {readMaxId: mid + 10, readOutboxMaxId: mid + 10};
-      const dialog = {unread_count: 0, read_inbox_max_id: mid + 10, read_outbox_max_id: mid + 10};
-      const dispatchEvent = vi.fn();
-      const manager = Object.assign(new AppMessagesManager() as any, {
-        appMessagesIdsManager: {generateMessageId: (id: number) => id || 0},
-        appPeersManager: {getPeerId: () => peerId, isBotforum: () => false},
-        getMonoforumThreadId: (): PeerId | undefined => undefined,
-        getHistoryMessagesStorage: () => new Map(), getHistoryStorage: () => storage,
-        getDialogOnly: () => dialog, rootScope: {dispatchEvent}
-      });
-      manager.onUpdateReadHistory({_: type, max_id: mid, peer: {}, still_unread_count: 5});
-      expect(storage).toEqual({readMaxId: mid + 10, readOutboxMaxId: mid + 10});
-      expect(dialog.unread_count).toBe(0);
-      expect(dispatchEvent).not.toHaveBeenCalled();
-    }
-  );
-});
-
 describe('department viewer feed', () => {
   it('updates unopened peers and reconciles summaries after reconnect', async() => {
     const realtime = (await import('@lib/crm/crmRealtime')).default as any;

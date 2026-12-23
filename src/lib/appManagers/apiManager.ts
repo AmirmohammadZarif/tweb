@@ -565,14 +565,12 @@ export class ApiManager extends ApiManagerMethods {
     // CRM token still exists (the storage wipe below takes it). Capped so a slow
     // or unreachable CRM never holds up the logout. A slot that was only left
     // signs nothing out, so there is nothing to report.
-    if(!slotLeft) {
-      await Promise.race([
-        this.appCrmManager.reportTelegramLogout(
-          cause?.reason ?? (migrateAccountTo ? 'duplicate_account' : 'self_logout'),
-          cause?.error
-        ).catch(noop),
-        pause(1500)
-      ]);
+    const crmReport = !slotLeft && this.appCrmManager?.reportTelegramLogout(
+      cause?.reason ?? (migrateAccountTo ? 'duplicate_account' : 'self_logout'),
+      cause?.error
+    ).catch(noop);
+    if(crmReport) {
+      await Promise.race([crmReport, pause(1500)]);
     }
 
     const accountNumber = this.getAccountNumber();
