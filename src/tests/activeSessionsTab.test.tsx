@@ -33,6 +33,12 @@ const mocks = vi.hoisted(() => ({
   listeners: {} as Record<string, (...args: any[]) => void>
 }));
 
+// these tests cover the sessions list itself: keep the CRM signed out, so its agent-label field (and Save button) stays out
+vi.mock('@stores/crmRole', async(importOriginal) => ({
+  ...await importOriginal<typeof import('@stores/crmRole')>(),
+  useIsCrmLoggedIn: () => () => false
+}));
+
 vi.mock('@components/solidJsTabs/superTabProvider', () => ({
   useSuperTab: () => [mocks.tab]
 }));
